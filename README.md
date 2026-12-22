@@ -4,7 +4,7 @@ A private, evolving referee's guide for Dungeons & Dragons campaigns. The naviga
 
 ## Preview
 
-Open `index.html` in a browser, or serve this folder with any static web server. The current prototype is front-end only: encounter status changes are stored in the browser's local storage. They are not shared across devices or collaborators.
+Open `index.html` in a browser, or serve this folder with any static web server. The app uses Supabase email/password authentication and saves campaign data to the configured Supabase project.
 
 ## Current scope
 
@@ -14,8 +14,12 @@ Open `index.html` in a browser, or serve this folder with any static web server.
 - Act tabs are generated from the active campaign; each has an editable summary and the assets assigned to that act.
 - The initial campaign's encounters are stored as `Encounter` assets and appear under their respective acts.
 - Assets include campaign, group, act, related encounter, notes, audio/video links, and image URL, with search and filters for type, campaign, group, act, and encounter.
-- Campaigns, summaries, encounter statuses, and assets are stored in the current browser's local storage; they are not synced across devices or collaborators.
-- Supabase is the planned shared data backend; an account and project must be created before the app can be connected to it.
+- Campaigns, act summaries, encounter statuses, and assets sync to Supabase after sign-in. A local browser cache is kept for resilience; another device loads the cloud data when signed in.
+- `supabase-config.js` contains the Supabase project URL and publishable key. The key is designed for browser use; never put a `secret` or `service_role` key in this file.
+- The initial schema and owner-only Row Level Security policies are in `supabase/migrations/20261222000000_initial_campaign_schema.sql`. Apply this migration in the Supabase SQL Editor first. Anonymous access is denied; signed-in users can access only campaigns they own.
+- In Supabase **Authentication → URL Configuration**, set the Site URL and add the exact origin used to open this app to the Redirect URLs list. Account confirmation links return to that origin.
+- On the first sign-in, if the cloud database has no campaigns, the app imports this browser's saved campaigns and assets. If cloud campaigns already exist, cloud data takes precedence; older browser data is preserved locally and can be downloaded from the app.
+- Cloud edits sync automatically, but live updates between simultaneously open browser sessions are not enabled yet; reload the other session to fetch the latest data.
 - Responsive layout for desktop and mobile.
 
-Maps, NPC records and portraits, session logs, equipment, spells, monsters, media uploads, player accounts, and referee/player permissions are planned for later feature work. Images currently use URLs rather than file uploads. The private GitHub repository protects the source code, but this prototype does not yet include sign-in, online hosting, or player-specific access. Browser-saved content is local to that browser and is not protected by the repository's privacy. Do not put sensitive player information in the prototype.
+Maps, NPC records and portraits, session logs, equipment, spells, monsters, media uploads, and player-specific permissions are planned for later feature work. Images currently use URLs rather than file uploads. The private GitHub repository protects the source code; the site still needs to be deployed to a hosting provider to be available online.

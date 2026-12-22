@@ -62,15 +62,43 @@ const statusOptions = ["Needs outline", "Draft", "Needs revision", "Ready"];
 const assetTypes = ["Encounter", "Note", "Map", "NPC", "Treasure", "Monster", "Equipment", "Spell", "Miniature", "Audio", "Video", "Other"];
 const tabs = document.querySelector("#act-tabs");
 const panel = document.querySelector("#act-panel");
+const authPanel = document.querySelector("#auth-panel");
+const authForm = document.querySelector("#auth-form");
+const authMessage = document.querySelector("#auth-message");
+const userControls = document.querySelector("#user-controls");
+const mainContent = document.querySelector("#home");
+const cloudOwnerStorageKey = "frost-maiden-guide-cloud-owner-v1";
+const supabaseConfig = window.CAMPAIGN_GUIDE_SUPABASE;
+const supabaseClient = window.supabase?.createClient && supabaseConfig?.url && supabaseConfig?.publishableKey
+  ? window.supabase.createClient(supabaseConfig.url, supabaseConfig.publishableKey)
+  : null;
 let campaignStorageError = false;
 let assetStorageError = false;
 let editingAssetId = null;
 let editingCampaignId = null;
 let currentTabKey = "campaign";
 let selectedGroup = defaultGroup;
+let currentUser = null;
+let cloudReady = false;
+let cloudLoadPromise = null;
+let cloudSaveTimer = null;
+let cloudSaveQueue = Promise.resolve();
+let syncedRecords = { campaigns: new Map(), acts: new Map(), assets: new Map() };
+let localBackupKey = "";
+let localDataExistedAtStartup = false;
+try {
+  localDataExistedAtStartup = Boolean(localStorage.getItem(campaignStorageKey) || localStorage.getItem(assetStorageKey));
+} catch {
+  campaignStorageError = true;
+  assetStorageError = true;
+}
 
-function createId(prefix) {
-  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+function createId() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (character) => {
+    const random = crypto.getRandomValues(new Uint8Array(1))[0] % 16;
+    return (character === "x" ? random : (random & 0x3) | 0x8).toString(16);
+  });
 }
 
 function readLegacyObject(key) {
@@ -136,14 +164,16 @@ function loadCampaigns() {
 const campaigns = loadCampaigns();
 
 function persistCampaigns() {
+  let saved = true;
   try {
     localStorage.setItem(campaignStorageKey, JSON.stringify(campaigns));
     campaignStorageError = false;
-    return true;
   } catch {
     campaignStorageError = true;
-    return false;
+    saved = false;
   }
+  scheduleCloudSave();
+  return saved;
 }
 
 function getCampaign(id) {
@@ -170,7 +200,7 @@ function getActCount(campaign) {
 }
 
 function createLegacyCampaign(name) {
-  const id = createId("imported-campaign");
+  const id = createId();
   const campaign = {
     id,
     name,
@@ -203,7 +233,7 @@ const assetRecords = loadAssets().map((asset) => {
   }
   return {
     ...asset,
-    id: typeof asset.id === "string" ? asset.id : createId("asset"),
+    id: typeof asset.id === "string" ? asset.id : createId(),
     campaignId: campaign.id,
     group: typeof asset.group === "string" && asset.group.trim() ? asset.group.trim() : defaultGroup,
     actIndex,
@@ -272,15 +302,458 @@ function safeHttpUrl(value) {
 }
 
 function persistAssets() {
+  let saved = true;
   try {
     localStorage.setItem(assetStorageKey, JSON.stringify(assetRecords));
     assetStorageError = false;
-    return true;
   } catch {
     assetStorageError = true;
+    saved = false;
+  }
+  scheduleCloudSave();
+  return saved;
+}
+
+function setSyncStatus(message, state = "") {
+  const status = document.querySelector("#sync-status");
+  if (!status) return;
+  status.textContent = message;
+  status.dataset.state = state;
+}
+
+function showAuthMessage(message, isError = false) {
+  authMessage.textContent = message;
+  authMessage.dataset.state = isError ? "error" : "info";
+}
+
+function hasUuid(value) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+}
+
+function campaignRows() {
+  return campaigns.map((campaign) => ({
+    id: campaign.id,
+    owner_id: currentUser.id,
+    name: campaign.name,
+    summary: campaign.summary || "",
+    act_count: getActCount(campaign)
+  }));
+}
+
+function actRows() {
+  return campaigns.flatMap((campaign) => campaign.acts.map((act, index) => ({
+    id: act.id,
+    campaign_id: campaign.id,
+    position: index + 1,
+    title: act.title,
+    summary: act.summary || "",
+    thread: act.thread || ""
+  })));
+}
+
+function assetRows() {
+  return assetRecords.map((asset) => ({
+    id: asset.id,
+    campaign_id: asset.campaignId,
+    act_position: Number.isInteger(asset.actIndex) && asset.actIndex >= 0 ? asset.actIndex + 1 : null,
+    name: asset.name,
+    asset_type: assetTypes.includes(asset.type) ? asset.type : "Other",
+    asset_group: asset.group || defaultGroup,
+    encounter: asset.encounter || "",
+    description: asset.text || "",
+    status: statusOptions.includes(asset.status) ? asset.status : "Needs outline",
+    audio_url: asset.audioUrl || "",
+    video_url: asset.videoUrl || "",
+    image_url: asset.imageUrl || ""
+  }));
+}
+
+function recordSignature(row) {
+  return JSON.stringify(row);
+}
+
+async function upsertChangedRows(table, rows, baseline) {
+  const changedRows = rows.filter((row) => baseline.get(row.id) !== recordSignature(row));
+  for (let offset = 0; offset < changedRows.length; offset += 500) {
+    const batch = changedRows.slice(offset, offset + 500);
+    const { error } = await supabaseClient.from(table).upsert(batch, { onConflict: "id" });
+    if (error) throw error;
+    batch.forEach((row) => baseline.set(row.id, recordSignature(row)));
+  }
+}
+
+async function fetchAllRows(table) {
+  const rows = [];
+  const pageSize = 500;
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await supabaseClient
+      .from(table)
+      .select("*")
+      .order("created_at", { ascending: true })
+      .range(offset, offset + pageSize - 1);
+    if (error) throw error;
+    rows.push(...data);
+    if (data.length < pageSize) return rows;
+  }
+}
+
+function rememberSyncedRows() {
+  syncedRecords = {
+    campaigns: new Map(campaignRows().map((row) => [row.id, recordSignature(row)])),
+    acts: new Map(actRows().map((row) => [row.id, recordSignature(row)])),
+    assets: new Map(assetRows().map((row) => [row.id, recordSignature(row)]))
+  };
+}
+
+async function syncCloudChanges() {
+  if (!cloudReady || !currentUser) return false;
+  setSyncStatus("Syncing changes…", "syncing");
+  try {
+    await upsertChangedRows("campaigns", campaignRows(), syncedRecords.campaigns);
+    await upsertChangedRows("campaign_acts", actRows(), syncedRecords.acts);
+    await upsertChangedRows("campaign_assets", assetRows(), syncedRecords.assets);
+
+    const currentAssetIds = new Set(assetRecords.map((asset) => asset.id));
+    const deletedIds = [...syncedRecords.assets.keys()].filter((id) => !currentAssetIds.has(id));
+    for (let offset = 0; offset < deletedIds.length; offset += 100) {
+      const batch = deletedIds.slice(offset, offset + 100);
+      const { error } = await supabaseClient.from("campaign_assets").delete().in("id", batch);
+      if (error) throw error;
+      batch.forEach((id) => syncedRecords.assets.delete(id));
+    }
+    setSyncStatus("Saved to Supabase", "success");
+    return true;
+  } catch (error) {
+    console.error("Supabase sync failed:", error);
+    setSyncStatus(`Cloud save failed: ${error.message || "Please retry."}`, "error");
     return false;
   }
 }
+
+function scheduleCloudSave() {
+  if (!cloudReady || !currentUser) return;
+  setSyncStatus("Changes queued for cloud sync…", "syncing");
+  clearTimeout(cloudSaveTimer);
+  cloudSaveTimer = setTimeout(() => {
+    cloudSaveQueue = cloudSaveQueue.then(syncCloudChanges);
+  }, 600);
+}
+
+function remapLocalIds() {
+  const campaignIdMap = new Map();
+  const previousActiveCampaignId = activeCampaignId;
+  campaigns.forEach((campaign) => {
+    const previousId = campaign.id;
+    if (!hasUuid(campaign.id)) campaign.id = createId();
+    campaignIdMap.set(previousId, campaign.id);
+    campaign.acts.forEach((act) => {
+      if (!hasUuid(act.id)) act.id = createId();
+    });
+  });
+  assetRecords.forEach((asset) => {
+    asset.campaignId = campaignIdMap.get(asset.campaignId) || asset.campaignId;
+    if (!hasUuid(asset.id)) asset.id = createId();
+  });
+  activeCampaignId = campaignIdMap.get(previousActiveCampaignId) || campaigns[0].id;
+}
+
+function downloadLocalBackup() {
+  if (!localBackupKey) return;
+  const backup = localStorage.getItem(localBackupKey);
+  if (!backup) return;
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([backup], { type: "application/json" }));
+  link.download = "frost-maiden-local-backup.json";
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
+function resetLocalDataToStarter() {
+  localStorage.removeItem(legacySummaryStorageKey);
+  localStorage.removeItem(legacyStatusStorageKey);
+  campaigns.splice(0, campaigns.length, createInitialCampaign());
+  assetRecords.splice(0, assetRecords.length, ...initialActs.flatMap((act, actIndex) =>
+    act.encounters.map(([name, text], encounterIndex) => {
+      const seedKey = `initial-encounter-${actIndex}-${encounterIndex}`;
+      return {
+        id: seedKey,
+        seedKey,
+        name,
+        type: "Encounter",
+        campaignId: defaultCampaignId,
+        group: defaultGroup,
+        actIndex,
+        encounter: "",
+        text,
+        status: "Needs outline",
+        audioUrl: "",
+        videoUrl: "",
+        imageUrl: ""
+      };
+    })
+  ));
+  activeCampaignId = defaultCampaignId;
+  selectedGroup = defaultGroup;
+}
+
+function preserveLocalDataBeforeCloudLoad(userId) {
+  let existingOwner;
+  try {
+    existingOwner = localStorage.getItem(cloudOwnerStorageKey) || "";
+    localBackupKey = `frost-maiden-guide-local-backup-${userId}`;
+    const downloadButton = document.querySelector("#download-local-backup");
+    downloadButton.hidden = !localStorage.getItem(localBackupKey);
+    if (existingOwner === userId) return false;
+    if (existingOwner && existingOwner !== userId) {
+      localStorage.removeItem(campaignStorageKey);
+      localStorage.removeItem(assetStorageKey);
+      localStorage.removeItem(activeCampaignStorageKey);
+      localBackupKey = "";
+      return false;
+    }
+    if (!localDataExistedAtStartup) return false;
+    const localCampaigns = localStorage.getItem(campaignStorageKey);
+    const localAssets = localStorage.getItem(assetStorageKey);
+    if (!localCampaigns && !localAssets) return false;
+    localStorage.setItem(localBackupKey, JSON.stringify({
+      savedAt: new Date().toISOString(),
+      previousOwner: existingOwner || null,
+      campaigns: localCampaigns ? JSON.parse(localCampaigns) : [],
+      assets: localAssets ? JSON.parse(localAssets) : []
+    }));
+    document.querySelector("#download-local-backup").hidden = false;
+    return true;
+  } catch (error) {
+    throw new Error(`Could not preserve this browser's saved data before loading cloud data: ${error.message}`);
+  }
+}
+
+function cacheCloudData() {
+  try {
+    localStorage.setItem(campaignStorageKey, JSON.stringify(campaigns));
+    localStorage.setItem(assetStorageKey, JSON.stringify(assetRecords));
+    localStorage.setItem(activeCampaignStorageKey, activeCampaignId);
+    localStorage.setItem(cloudOwnerStorageKey, currentUser.id);
+    return true;
+  } catch (error) {
+    campaignStorageError = true;
+    assetStorageError = true;
+    console.error("Could not cache cloud data in this browser:", error);
+    return false;
+  }
+}
+
+function pendingImportStorageKey(userId) {
+  return `frost-maiden-guide-pending-import-${userId}`;
+}
+
+async function importBrowserData(userId) {
+  remapLocalIds();
+  if (!cacheCloudData()) throw new Error("The browser could not save a safe copy before importing. Free up browser storage and retry.");
+  const pendingKey = pendingImportStorageKey(userId);
+  try {
+    localStorage.setItem(pendingKey, "true");
+  } catch (error) {
+    throw new Error(`Could not record import progress in this browser: ${error.message}`);
+  }
+  syncedRecords = { campaigns: new Map(), acts: new Map(), assets: new Map() };
+  await upsertChangedRows("campaigns", campaignRows(), syncedRecords.campaigns);
+  await upsertChangedRows("campaign_acts", actRows(), syncedRecords.acts);
+  await upsertChangedRows("campaign_assets", assetRows(), syncedRecords.assets);
+  rememberSyncedRows();
+  localStorage.removeItem(pendingKey);
+}
+
+function setCampaignsFromCloud(campaignRowsFromCloud, actsFromCloud, assetsFromCloud) {
+  const actsByCampaign = new Map();
+  actsFromCloud.forEach((act) => {
+    if (!actsByCampaign.has(act.campaign_id)) actsByCampaign.set(act.campaign_id, []);
+    actsByCampaign.get(act.campaign_id).push(act);
+  });
+  const loadedCampaigns = campaignRowsFromCloud.map((row) => {
+    const savedActs = (actsByCampaign.get(row.id) || []).sort((left, right) => left.position - right.position);
+    const actByPosition = new Map(savedActs.map((act) => [act.position, act]));
+    const lastPosition = Math.max(Number(row.act_count) || 1, ...savedActs.map((act) => act.position));
+    const acts = Array.from({ length: lastPosition }, (_, index) => {
+      const savedAct = actByPosition.get(index + 1);
+      return savedAct
+        ? { id: savedAct.id, title: savedAct.title, summary: savedAct.summary, thread: savedAct.thread }
+        : { id: createId(), title: `Act ${index + 1}`, summary: "", thread: "" };
+    });
+    return {
+      id: row.id,
+      name: row.name,
+      summary: row.summary || "",
+      actCount: Math.max(1, Math.min(20, Number(row.act_count) || 1)),
+      acts
+    };
+  });
+  const campaignIds = new Set(loadedCampaigns.map((campaign) => campaign.id));
+  const loadedAssets = assetsFromCloud.map((row) => ({
+    id: row.id,
+    campaignId: row.campaign_id,
+    group: row.asset_group,
+    actIndex: Number.isInteger(row.act_position) ? row.act_position - 1 : null,
+    name: row.name,
+    type: row.asset_type,
+    encounter: row.encounter || "",
+    text: row.description || "",
+    status: row.status,
+    audioUrl: row.audio_url || "",
+    videoUrl: row.video_url || "",
+    imageUrl: row.image_url || ""
+  })).filter((asset) => campaignIds.has(asset.campaignId));
+  campaigns.splice(0, campaigns.length, ...loadedCampaigns);
+  assetRecords.splice(0, assetRecords.length, ...loadedAssets);
+  if (!campaigns.some((campaign) => campaign.id === activeCampaignId)) activeCampaignId = campaigns[0].id;
+  selectedGroup = defaultGroup;
+}
+
+async function connectUserToCloud(user) {
+  if (cloudLoadPromise) return cloudLoadPromise;
+  cloudLoadPromise = (async () => {
+    currentUser = user;
+    cloudReady = false;
+    document.querySelector("#retry-connection").hidden = true;
+    authPanel.hidden = false;
+    mainContent.hidden = true;
+    userControls.hidden = true;
+    showAuthMessage("Loading your private campaign data…");
+    try {
+      const [cloudCampaigns, cloudActs, cloudAssets] = await Promise.all([
+        fetchAllRows("campaigns"),
+        fetchAllRows("campaign_acts"),
+        fetchAllRows("campaign_assets")
+      ]);
+      const pendingImport = localStorage.getItem(pendingImportStorageKey(user.id)) === "true";
+      if (pendingImport) {
+        await importBrowserData(user.id);
+        setSyncStatus("Finished importing this browser's campaign data to Supabase", "success");
+      } else if (cloudCampaigns.length === 0) {
+        if (cloudActs.length || cloudAssets.length) throw new Error("The database contains campaign records without a campaign. Please contact support before continuing.");
+        const existingOwner = localStorage.getItem(cloudOwnerStorageKey);
+        if (existingOwner && existingOwner !== user.id) resetLocalDataToStarter();
+        await importBrowserData(user.id);
+        setSyncStatus("Imported this browser's campaign data to Supabase", "success");
+      } else {
+        const preserved = preserveLocalDataBeforeCloudLoad(user.id);
+        setCampaignsFromCloud(cloudCampaigns, cloudActs, cloudAssets);
+        const cached = cacheCloudData();
+        rememberSyncedRows();
+        if (!cached) setSyncStatus("Loaded cloud data, but could not update the browser cache", "error");
+        else if (preserved) setSyncStatus("Loaded cloud data. This browser's earlier data is backed up locally.", "success");
+        else setSyncStatus("Loaded your cloud campaign data", "success");
+      }
+      cloudReady = true;
+      document.querySelector("#signed-in-email").textContent = user.email || "Signed in";
+      userControls.hidden = false;
+      authPanel.hidden = true;
+      mainContent.hidden = false;
+      renderCurrentPage();
+    } catch (error) {
+      console.error("Could not load Supabase campaign data:", error);
+      cloudReady = false;
+      document.querySelector("#retry-connection").hidden = false;
+      showAuthMessage(`Couldn't connect to your campaign database: ${error.message || "Unknown error"}`, true);
+    }
+  })().finally(() => {
+    cloudLoadPromise = null;
+  });
+  return cloudLoadPromise;
+}
+
+async function initializeAuthentication() {
+  if (!supabaseClient) {
+    showAuthMessage("Supabase could not be initialized. Check the project URL, publishable key, and network connection.", true);
+    return;
+  }
+  supabaseClient.auth.onAuthStateChange((event, session) => {
+    if (event === "SIGNED_OUT") {
+      cloudReady = false;
+      currentUser = null;
+      try {
+        localStorage.removeItem(campaignStorageKey);
+        localStorage.removeItem(assetStorageKey);
+        localStorage.removeItem(activeCampaignStorageKey);
+        localStorage.removeItem(encounterSeedStorageKey);
+        localStorage.removeItem(cloudOwnerStorageKey);
+      } catch (error) {
+        console.error("Could not clear the signed-out browser cache:", error);
+      }
+      window.location.reload();
+      return;
+    }
+    if (session?.user && ["INITIAL_SESSION", "SIGNED_IN", "USER_UPDATED"].includes(event)) {
+      setTimeout(() => void connectUserToCloud(session.user), 0);
+    }
+  });
+  const { data, error } = await supabaseClient.auth.getSession();
+  if (error) {
+    showAuthMessage(`Couldn't restore your sign-in: ${error.message}`, true);
+    return;
+  }
+  if (data.session?.user) await connectUserToCloud(data.session.user);
+}
+
+authForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!supabaseClient) {
+    showAuthMessage("Supabase is unavailable. Check your connection and reload the page.", true);
+    return;
+  }
+  const action = event.submitter?.value;
+  const email = document.querySelector("#auth-email").value.trim();
+  const password = document.querySelector("#auth-password").value;
+  authForm.querySelectorAll("button").forEach((button) => { button.disabled = true; });
+  showAuthMessage(action === "signup" ? "Creating your account…" : "Signing in…");
+  try {
+    const result = action === "signup"
+      ? await supabaseClient.auth.signUp({
+        email,
+        password,
+        options: { emailRedirectTo: `${window.location.origin}${window.location.pathname}` }
+      })
+      : await supabaseClient.auth.signInWithPassword({ email, password });
+    if (result.error) throw result.error;
+    if (action === "signup" && !result.data.session) {
+      showAuthMessage("Check your email to confirm your account, then return here to sign in.");
+    } else {
+      showAuthMessage("Sign-in successful. Loading your campaign…");
+    }
+  } catch (error) {
+    showAuthMessage(error.message || "Authentication failed. Please try again.", true);
+  } finally {
+    authForm.querySelectorAll("button").forEach((button) => { button.disabled = false; });
+  }
+});
+
+document.querySelector("#retry-connection").addEventListener("click", () => {
+  if (currentUser) void connectUserToCloud(currentUser);
+});
+
+document.querySelector("#sign-out").addEventListener("click", async () => {
+  if (!supabaseClient) return;
+  const signOutButton = document.querySelector("#sign-out");
+  signOutButton.disabled = true;
+  clearTimeout(cloudSaveTimer);
+  cloudSaveQueue = cloudSaveQueue.then(syncCloudChanges);
+  const saved = await cloudSaveQueue;
+  if (!saved) {
+    signOutButton.disabled = false;
+    return;
+  }
+  const { error } = await supabaseClient.auth.signOut();
+  if (error) {
+    setSyncStatus(`Sign out failed: ${error.message}`, "error");
+    signOutButton.disabled = false;
+  }
+});
+
+document.querySelector("#download-local-backup").addEventListener("click", downloadLocalBackup);
+initializeAuthentication().catch((error) => {
+  console.error("Authentication initialization failed:", error);
+  showAuthMessage(`Authentication could not be initialized: ${error.message || "Unknown error"}`, true);
+});
 
 function tabDefinitions() {
   const campaign = getActiveCampaign();
@@ -391,7 +864,7 @@ function drawCampaignPage() {
         <div class="asset-library-heading"><div><p class="section-kicker">CAMPAIGN MATERIAL</p><h3 id="campaign-assets-title">${escapeHtml(campaign.name)}: ${escapeHtml(selectedGroup)}</h3></div></div>
         <div id="campaign-asset-list" class="asset-list"></div>
       </section>
-      <p class="storage-note">${campaignStorageError || assetStorageError ? "Some campaign data could not be saved in this browser." : "Supabase isn't connected yet. Campaigns and assets are saved in this browser only, not synced between devices."}</p>
+      <p class="storage-note">${campaignStorageError || assetStorageError ? "The browser cache could not be updated; check the sync status above." : "This campaign is private to your account and saved in Supabase."}</p>
     </div>`;
   panel.querySelector("#active-campaign").addEventListener("change", (event) => setActiveCampaign(event.target.value));
   panel.querySelector("#campaign-group").addEventListener("change", (event) => {
@@ -401,14 +874,14 @@ function drawCampaignPage() {
   const summaryEditor = panel.querySelector("#campaign-summary");
   summaryEditor.value = campaign.summary || "";
   panel.querySelector("#campaign-summary-state").textContent = campaignStorageError
-    ? "Campaign changes could not be saved."
-    : "Autosaved in this browser";
+    ? "Browser cache unavailable; cloud sync status appears above."
+    : "Saved in Supabase";
   summaryEditor.addEventListener("input", () => {
     campaign.summary = summaryEditor.value;
     const saved = persistCampaigns();
     panel.querySelector("#campaign-summary-state").textContent = saved
-      ? "Saved in this browser"
-      : "Couldn't save changes in this browser";
+      ? "Changes queued for Supabase sync"
+      : "Browser cache unavailable; cloud sync status appears above.";
   });
   renderAssetCards(panel.querySelector("#campaign-asset-list"), campaignAssets, "No assets in this group yet. Add assets from the Assets tab.");
 }
@@ -432,7 +905,7 @@ function drawActPage(actIndex) {
         <label for="act-summary">ADVENTURE SUMMARY</label>
         <textarea id="act-summary" rows="4" placeholder="Write the adventure summary for this act." aria-describedby="summary-help summary-save-state"></textarea>
         <div class="summary-meta">
-          <p id="summary-help">Supabase isn't connected yet; edits autosave in this browser only.</p>
+          <p id="summary-help">Edits sync to your Supabase account. Sync progress appears above.</p>
           <span id="summary-save-state" role="status"></span>
         </div>
       </div>
@@ -445,11 +918,11 @@ function drawActPage(actIndex) {
   const summaryEditor = panel.querySelector("#act-summary");
   summaryEditor.value = act.summary || "";
   const summarySaveState = panel.querySelector("#summary-save-state");
-  summarySaveState.textContent = campaignStorageError ? "Campaign changes could not be saved." : "Autosaved in this browser";
+  summarySaveState.textContent = campaignStorageError ? "Browser cache unavailable; cloud sync status appears above." : "Saved in Supabase";
   summaryEditor.addEventListener("input", () => {
     act.summary = summaryEditor.value;
     const saved = persistCampaigns();
-    summarySaveState.textContent = saved ? "Saved in this browser" : "Couldn't save changes in this browser";
+    summarySaveState.textContent = saved ? "Changes queued for Supabase sync" : "Browser cache unavailable; cloud sync status appears above.";
   });
   renderAssetCards(panel.querySelector("#act-asset-list"), actAssets, "No assets are assigned to this act yet. Add assets and choose this act in the Assets tab.");
 }
@@ -467,7 +940,7 @@ function drawCampaignBuilder() {
           <label class="asset-field-wide" for="new-campaign-summary">Brief summary<textarea id="new-campaign-summary" rows="4" required placeholder="What is this campaign about?"></textarea></label>
         </div>
         <p class="field-help">Reducing the act count hides later acts but keeps their summaries and assets. Increase the count later to restore them.</p>
-        <div class="asset-form-footer"><button class="primary-button" id="save-campaign" type="submit">Create campaign</button><span id="campaign-form-message" role="status">${campaignStorageError ? "Campaign data could not be read or saved." : "Supabase isn't connected yet; campaigns are saved in this browser only."}</span></div>
+        <div class="asset-form-footer"><button class="primary-button" id="save-campaign" type="submit">Create campaign</button><span id="campaign-form-message" role="status">${campaignStorageError ? "Browser cache unavailable; sync status appears above." : "Campaign changes sync to Supabase automatically."}</span></div>
       </form>
       <section class="campaign-list" aria-labelledby="campaign-list-title">
         <div class="asset-library-heading"><div><p class="section-kicker">YOUR PROJECTS</p><h3 id="campaign-list-title">Campaigns</h3></div><span class="asset-count">${campaigns.length} ${campaigns.length === 1 ? "CAMPAIGN" : "CAMPAIGNS"}</span></div>
@@ -501,19 +974,19 @@ function drawCampaignBuilder() {
       if (!campaign) return;
       while (campaign.acts.length < actCount) {
         const index = campaign.acts.length;
-        campaign.acts.push({ id: `act-${index + 1}`, title: `Act ${index + 1}`, summary: "", thread: "" });
+        campaign.acts.push({ id: createId(), title: `Act ${index + 1}`, summary: "", thread: "" });
       }
       campaign.name = name;
       campaign.summary = summary;
       campaign.actCount = actCount;
     } else {
       campaign = {
-        id: createId("campaign"),
+        id: createId(),
         name,
         summary,
         actCount,
         acts: Array.from({ length: actCount }, (_, index) => ({
-          id: `act-${index + 1}`,
+          id: createId(),
           title: `Act ${index + 1}`,
           summary: "",
           thread: ""
@@ -523,9 +996,9 @@ function drawCampaignBuilder() {
     }
     const saved = persistCampaigns();
     resetCampaignForm(saved
-      ? editingCampaignId ? "Campaign updated." : "Campaign created. Select it from the Campaign tab when you're ready."
-      : editingCampaignId ? "Campaign updated for this visit, but couldn't be saved in this browser."
-        : "Campaign created for this visit, but couldn't be saved in this browser.");
+      ? editingCampaignId ? "Campaign updated; cloud sync is queued." : "Campaign created; cloud sync is queued."
+      : editingCampaignId ? "Campaign updated, but the browser cache couldn't be saved."
+        : "Campaign created, but the browser cache couldn't be saved.");
     if (activeCampaignId === campaign.id) {
       drawTabs();
       updateOverview();
@@ -579,9 +1052,6 @@ function setActiveCampaign(id) {
   } catch {
     campaignStorageError = true;
   }
-  drawTabs();
-  drawCampaignPage();
-  updateOverview();
 }
 
 function updateAssetActOptions(select, campaignId, selectedAct = "") {
@@ -617,7 +1087,7 @@ function drawAssetLibrary() {
           <label for="asset-video">Video link<input id="asset-video" name="videoUrl" type="url" placeholder="https://..."></label>
           <label class="asset-field-wide" for="asset-image">Image URL<input id="asset-image" name="imageUrl" type="url" placeholder="https://..."></label>
         </div>
-        <div class="asset-form-footer"><button class="primary-button" id="save-asset" type="submit">Save asset</button><span id="asset-form-message" role="status">${assetStorageError ? "Previously saved assets couldn't be read. New entries can still be added." : "Supabase isn't connected yet; assets are saved in this browser only."}</span></div>
+        <div class="asset-form-footer"><button class="primary-button" id="save-asset" type="submit">Save asset</button><span id="asset-form-message" role="status">${assetStorageError ? "Browser cache unavailable; sync status appears above." : "Assets sync to Supabase automatically."}</span></div>
       </form>
 
       <section class="asset-library" aria-labelledby="asset-library-title">
@@ -632,7 +1102,7 @@ function drawAssetLibrary() {
         </div>
         <div id="asset-list" class="asset-list" aria-live="polite"></div>
       </section>
-      <p class="storage-note">${assetStorageError ? "Assets could not be saved in this browser." : "Supabase isn't connected yet. Assets are saved in this browser only, not synced between devices."}</p>
+      <p class="storage-note">${assetStorageError ? "The browser cache could not be updated; check the sync status above." : "Assets are private to your account and saved in Supabase."}</p>
     </div>`;
 
   const form = panel.querySelector("#asset-form");
@@ -733,7 +1203,7 @@ function drawAssetLibrary() {
     const existing = assetRecords.find((asset) => asset.id === editingAssetId);
     const rawActIndex = actSelect.value;
     const asset = {
-      id: editingAssetId || createId("asset"),
+      id: editingAssetId || createId(),
       seedKey: existing?.seedKey,
       name: form.querySelector("#asset-name").value.trim(),
       type: form.querySelector("#asset-type").value,
@@ -752,7 +1222,7 @@ function drawAssetLibrary() {
     else assetRecords.push(asset);
 
     const saved = persistAssets();
-    resetAssetForm(saved ? "Asset saved in this browser." : "Couldn't save the asset in this browser; it will be lost when this page closes.");
+    resetAssetForm(saved ? "Asset saved; cloud sync is queued." : "Asset added, but the browser cache couldn't be saved.");
     renderAssetList();
   });
 
@@ -832,7 +1302,3 @@ function updateOverview() {
   if (label) label.textContent = campaign.name;
   if (actCount) actCount.textContent = `${getActCount(campaign)} ${getActCount(campaign) === 1 ? "act" : "acts"}`;
 }
-
-drawTabs();
-drawCampaignPage();
-updateOverview();
