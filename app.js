@@ -53,7 +53,9 @@ const statusOptions = ["Needs outline", "Draft", "Needs revision", "Ready"];
 const tabs = document.querySelector("#act-tabs");
 const panel = document.querySelector("#act-panel");
 const storageKey = "frost-maiden-guide-status-v1";
+const summaryStorageKey = "frost-maiden-guide-summaries-v1";
 let selectedAct = 0;
+let summaryStorageError = false;
 
 function readStatuses() {
   try {
@@ -65,6 +67,18 @@ function readStatuses() {
 }
 
 const statuses = readStatuses();
+
+function readSummaries() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(summaryStorageKey) || "{}");
+    return saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
+  } catch {
+    summaryStorageError = true;
+    return {};
+  }
+}
+
+const summaries = readSummaries();
 
 function drawTabs() {
   tabs.innerHTML = acts.map((act, index) => `
@@ -95,8 +109,16 @@ function drawPanel() {
   panel.innerHTML = `
     <div class="act-content">
       <div class="act-heading">
-        <div><p class="section-kicker">ACT ${String(selectedAct + 1).padStart(2, "0")} · ACT SUMMARY</p><h2>${act.title}</h2><p>${act.summary}</p></div>
+        <div><p class="section-kicker">ACT ${String(selectedAct + 1).padStart(2, "0")} · ADVENTURE</p><h2>${act.title}</h2></div>
         <span class="act-index">${act.encounters.length} ENCOUNTER SLOTS</span>
+      </div>
+      <div class="act-summary-editor">
+        <label for="act-summary">ADVENTURE SUMMARY</label>
+        <textarea id="act-summary" rows="4" aria-describedby="summary-help summary-save-state"></textarea>
+        <div class="summary-meta">
+          <p id="summary-help">Edits autosave in this browser only; they aren't synced between devices.</p>
+          <span id="summary-save-state" role="status"></span>
+        </div>
       </div>
       <div class="encounter-grid">${act.encounters.map(([title, description], index) => {
         const key = `${selectedAct}-${index}`;
@@ -105,6 +127,22 @@ function drawPanel() {
       }).join("")}</div>
       <aside class="next-step"><strong>A THREAD TO PICK UP</strong><p>${act.next}</p></aside>
     </div>`;
+  const summaryEditor = panel.querySelector("#act-summary");
+  summaryEditor.value = summaries[selectedAct] ?? act.summary;
+  const summarySaveState = panel.querySelector("#summary-save-state");
+  summarySaveState.textContent = summaryStorageError
+    ? "Saved summary data couldn't be read; new edits can still be saved."
+    : "Autosaved in this browser";
+  summaryEditor.addEventListener("input", () => {
+    summaries[selectedAct] = summaryEditor.value;
+    try {
+      localStorage.setItem(summaryStorageKey, JSON.stringify(summaries));
+      summarySaveState.textContent = "Saved in this browser";
+      summaryStorageError = false;
+    } catch {
+      summarySaveState.textContent = "Couldn't save changes in this browser";
+    }
+  });
   panel.querySelectorAll(".status-select").forEach((select) => select.addEventListener("change", (event) => {
     statuses[event.target.dataset.key] = event.target.value;
     try { localStorage.setItem(storageKey, JSON.stringify(statuses)); } catch { /* The status still updates for this visit. */ }
