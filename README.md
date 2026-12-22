@@ -1,6 +1,6 @@
 # Frost Maiden Campaign Guide
 
-A private, evolving referee's guide for a Dungeons & Dragons campaign. The site gives the campaign seven act tabs, editable adventure summaries, encounter slots, and a lightweight readiness tracker so material can be developed in any order.
+A private, evolving referee's guide for Dungeons & Dragons campaigns. The navigation begins with a Campaign overview, generates act tabs from the selected campaign, and keeps Campaign Builder immediately before the global Assets library.
 
 ## Preview
 
@@ -8,11 +8,12 @@ Open `index.html` in a browser, or serve this folder with any static web server.
 
 ## Current scope
 
-- Editable adventure summary for each act, seeded from the initial campaign notes.
-- Act summaries are autosaved in the current browser's local storage; they are not yet synced across devices.
-- Status tracking for each encounter: Needs outline, Draft, Needs revision, or Ready.
-- Asset library with campaign and encounter assignment, type filters, notes, audio/video links, image URLs, and search.
-- Assets are also saved in the current browser's local storage; image files can be uploaded after shared storage is added.
+- Campaign Builder creates campaigns with a chosen act count and brief summary.
+- Campaign overview shows the selected campaign's editable brief summary and selected asset group (initially `Trial of the Frost Maiden: Main`).
+- Act tabs are generated from the active campaign; each has an editable summary and the assets assigned to that act.
+- The initial campaign's encounters are stored as `Encounter` assets and appear under their respective acts.
+- Assets include campaign, group, act, related encounter, notes, audio/video links, and image URL, with search and filters for type, campaign, group, act, and encounter.
+- Campaigns, summaries, encounter statuses, and assets are stored in the current browser's local storage; they are not synced across devices or collaborators.
 - Responsive layout for desktop and mobile.
 
-Maps, NPC records and portraits, session logs, equipment, spells, monsters, media uploads, player accounts, and referee/player permissions are planned for later feature work. The private GitHub repository protects the source code, but this prototype does not yet include sign-in, online hosting, or player-specific access. Browser-saved content is local to that browser and is not protected by the repository's privacy. Do not put sensitive player information in the prototype.
+Maps, NPC records and portraits, session logs, equipment, spells, monsters, media uploads, player accounts, and referee/player permissions are planned for later feature work. Images currently use URLs rather than file uploads. The private GitHub repository protects the source code, but this prototype does not yet include sign-in, online hosting, or player-specific access. Browser-saved content is local to that browser and is not protected by the repository's privacy. Do not put sensitive player information in the prototype.
