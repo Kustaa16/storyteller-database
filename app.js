@@ -65,6 +65,7 @@ const panel = document.querySelector("#act-panel");
 let campaignStorageError = false;
 let assetStorageError = false;
 let editingAssetId = null;
+let editingCampaignId = null;
 let currentTabKey = "campaign";
 let selectedGroup = defaultGroup;
 
@@ -87,6 +88,7 @@ function createInitialCampaign() {
     id: defaultCampaignId,
     name: defaultCampaignName,
     summary: "A cargo run north from Waterdeep becomes a struggle to survive Auril's endless winter, uncover the fate of a cursed ring, and reach the Frostmaiden's palace.",
+    actCount: initialActs.length,
     acts: initialActs.map((act, index) => ({
       id: `act-${index + 1}`,
       title: act.title,
@@ -105,6 +107,21 @@ function loadCampaigns() {
         const valid = saved.filter((campaign) => campaign && typeof campaign.id === "string" && typeof campaign.name === "string" && Array.isArray(campaign.acts));
         if (valid.length) {
           if (!valid.some((campaign) => campaign.id === defaultCampaignId)) valid.unshift(createInitialCampaign());
+          valid.forEach((campaign) => {
+            campaign.acts = campaign.acts.map((act, index) => ({
+              id: typeof act.id === "string" ? act.id : `act-${index + 1}`,
+              title: typeof act.title === "string" ? act.title : `Act ${index + 1}`,
+              summary: typeof act.summary === "string" ? act.summary : "",
+              thread: typeof act.thread === "string" ? act.thread : ""
+            }));
+            campaign.actCount = Number.isInteger(campaign.actCount)
+              ? Math.max(1, Math.min(20, campaign.actCount))
+              : campaign.acts.length;
+            while (campaign.acts.length < campaign.actCount) {
+              const index = campaign.acts.length;
+              campaign.acts.push({ id: `act-${index + 1}`, title: `Act ${index + 1}`, summary: "", thread: "" });
+            }
+          });
           return valid;
         }
       }
@@ -148,12 +165,17 @@ function getActiveCampaign() {
   return getCampaign(activeCampaignId) || campaigns[0];
 }
 
+function getActCount(campaign) {
+  return Number.isInteger(campaign.actCount) ? campaign.actCount : campaign.acts.length;
+}
+
 function createLegacyCampaign(name) {
   const id = createId("imported-campaign");
   const campaign = {
     id,
     name,
     summary: "Imported from assets saved in an earlier version.",
+    actCount: 1,
     acts: [{ id: "act-1", title: "Act 1", summary: "", thread: "" }]
   };
   campaigns.push(campaign);
@@ -264,7 +286,7 @@ function tabDefinitions() {
   const campaign = getActiveCampaign();
   return [
     { key: "campaign", label: "CAMPAIGN" },
-    ...campaign.acts.map((act, index) => ({ key: `act-${index}`, label: `ACT ${String(index + 1).padStart(2, "0")}` })),
+    ...campaign.acts.slice(0, getActCount(campaign)).map((act, index) => ({ key: `act-${index}`, label: `ACT ${String(index + 1).padStart(2, "0")}` })),
     { key: "builder", label: "CAMPAIGN BUILDER" },
     { key: "assets", label: "ASSETS" }
   ];
@@ -363,13 +385,13 @@ function drawCampaignPage() {
         <label class="campaign-summary-label" for="campaign-summary">BRIEF SUMMARY</label>
         <textarea class="campaign-summary-editor" id="campaign-summary" rows="3" aria-describedby="campaign-summary-state"></textarea>
         <span class="campaign-summary-state" id="campaign-summary-state" role="status"></span>
-        <span class="act-index">${campaign.acts.length} ${campaign.acts.length === 1 ? "ACT" : "ACTS"} · ${campaignAssets.length} ${campaignAssets.length === 1 ? "ASSET" : "ASSETS"}</span>
+        <span class="act-index">${getActCount(campaign)} ${getActCount(campaign) === 1 ? "ACT" : "ACTS"} · ${campaignAssets.length} ${campaignAssets.length === 1 ? "ASSET" : "ASSETS"}</span>
       </section>
       <section class="campaign-assets" aria-labelledby="campaign-assets-title">
         <div class="asset-library-heading"><div><p class="section-kicker">CAMPAIGN MATERIAL</p><h3 id="campaign-assets-title">${escapeHtml(campaign.name)}: ${escapeHtml(selectedGroup)}</h3></div></div>
         <div id="campaign-asset-list" class="asset-list"></div>
       </section>
-      <p class="storage-note">${campaignStorageError || assetStorageError ? "Some campaign data could not be saved in this browser." : "Campaigns and assets are stored in this browser only; they are not synced between devices."}</p>
+      <p class="storage-note">${campaignStorageError || assetStorageError ? "Some campaign data could not be saved in this browser." : "Supabase isn't connected yet. Campaigns and assets are saved in this browser only, not synced between devices."}</p>
     </div>`;
   panel.querySelector("#active-campaign").addEventListener("change", (event) => setActiveCampaign(event.target.value));
   panel.querySelector("#campaign-group").addEventListener("change", (event) => {
@@ -394,7 +416,7 @@ function drawCampaignPage() {
 function drawActPage(actIndex) {
   const campaign = getActiveCampaign();
   const act = campaign.acts[actIndex];
-  if (!act) {
+  if (!act || actIndex >= getActCount(campaign)) {
     openPage("campaign");
     return;
   }
@@ -410,7 +432,7 @@ function drawActPage(actIndex) {
         <label for="act-summary">ADVENTURE SUMMARY</label>
         <textarea id="act-summary" rows="4" placeholder="Write the adventure summary for this act." aria-describedby="summary-help summary-save-state"></textarea>
         <div class="summary-meta">
-          <p id="summary-help">Edits autosave in this browser only; they aren't synced between devices.</p>
+          <p id="summary-help">Supabase isn't connected yet; edits autosave in this browser only.</p>
           <span id="summary-save-state" role="status"></span>
         </div>
       </div>
@@ -436,15 +458,16 @@ function drawCampaignBuilder() {
   panel.setAttribute("aria-labelledby", "tab-builder");
   panel.innerHTML = `
     <div class="act-content builder-content">
-      <div class="act-heading"><div><p class="section-kicker">PROJECT SETUP</p><h2>Campaign Builder</h2><p>Create a campaign, choose its act count, and write the short summary shown on its Campaign tab.</p></div></div>
+      <div class="act-heading"><div><p class="section-kicker">PROJECT SETUP</p><h2>Campaign Builder</h2><p>Create a campaign or edit an existing one. Choose its act count and the brief summary shown on its Campaign tab.</p></div></div>
       <form class="campaign-form" id="campaign-form">
-        <div class="asset-form-heading"><div><p class="section-kicker">NEW CAMPAIGN</p><h3>Campaign details</h3></div></div>
+        <div class="asset-form-heading"><div><p class="section-kicker">NEW CAMPAIGN</p><h3 id="campaign-form-title">Campaign details</h3></div><button class="text-button" id="cancel-campaign-edit" type="button" hidden>Cancel edit</button></div>
         <div class="campaign-fields">
           <label for="new-campaign-name">Campaign name<input id="new-campaign-name" required maxlength="120" placeholder="e.g. Trial of the Frost Maiden"></label>
           <label for="new-campaign-act-count">Number of acts<input id="new-campaign-act-count" type="number" min="1" max="20" value="3" required></label>
           <label class="asset-field-wide" for="new-campaign-summary">Brief summary<textarea id="new-campaign-summary" rows="4" required placeholder="What is this campaign about?"></textarea></label>
         </div>
-        <div class="asset-form-footer"><button class="primary-button" type="submit">Create campaign</button><span id="campaign-form-message" role="status">${campaignStorageError ? "Campaign data could not be read or saved." : "Campaigns are saved in this browser only."}</span></div>
+        <p class="field-help">Reducing the act count hides later acts but keeps their summaries and assets. Increase the count later to restore them.</p>
+        <div class="asset-form-footer"><button class="primary-button" id="save-campaign" type="submit">Create campaign</button><span id="campaign-form-message" role="status">${campaignStorageError ? "Campaign data could not be read or saved." : "Supabase isn't connected yet; campaigns are saved in this browser only."}</span></div>
       </form>
       <section class="campaign-list" aria-labelledby="campaign-list-title">
         <div class="asset-library-heading"><div><p class="section-kicker">YOUR PROJECTS</p><h3 id="campaign-list-title">Campaigns</h3></div><span class="asset-count">${campaigns.length} ${campaigns.length === 1 ? "CAMPAIGN" : "CAMPAIGNS"}</span></div>
@@ -452,43 +475,61 @@ function drawCampaignBuilder() {
       </section>
     </div>`;
   const list = panel.querySelector("#campaign-list");
-  list.innerHTML = campaigns.map((campaign) => `<article class="campaign-list-card">
-    <div><h4>${escapeHtml(campaign.name)}</h4><p>${campaign.acts.length} ${campaign.acts.length === 1 ? "act" : "acts"} · ${escapeHtml(campaign.summary)}</p></div>
-    <button class="text-button" type="button" data-open-campaign="${escapeHtml(campaign.id)}">${campaign.id === activeCampaignId ? "Current campaign" : "Open campaign"}</button>
-  </article>`).join("");
+  drawCampaignBuilderList();
   list.addEventListener("click", (event) => {
-    const button = event.target.closest("[data-open-campaign]");
-    if (button) setActiveCampaign(button.dataset.openCampaign);
+    const editButton = event.target.closest("[data-edit-campaign]");
+    const openButton = event.target.closest("[data-open-campaign]");
+    if (editButton) beginCampaignEdit(editButton.dataset.editCampaign);
+    else if (openButton) setActiveCampaign(openButton.dataset.openCampaign);
   });
+  panel.querySelector("#cancel-campaign-edit").addEventListener("click", () => resetCampaignForm("Edit cancelled."));
   panel.querySelector("#campaign-form").addEventListener("submit", (event) => {
     event.preventDefault();
     const nameInput = panel.querySelector("#new-campaign-name");
     nameInput.setCustomValidity("");
     const name = nameInput.value.trim();
-    if (campaigns.some((campaign) => campaign.name.toLowerCase() === name.toLowerCase())) {
+    if (campaigns.some((campaign) => campaign.id !== editingCampaignId && campaign.name.toLowerCase() === name.toLowerCase())) {
       nameInput.setCustomValidity("A campaign with this name already exists.");
       nameInput.reportValidity();
       return;
     }
     const actCount = Number(panel.querySelector("#new-campaign-act-count").value);
-    const campaign = {
-      id: createId("campaign"),
-      name,
-      summary: panel.querySelector("#new-campaign-summary").value.trim(),
-      acts: Array.from({ length: actCount }, (_, index) => ({
-        id: `act-${index + 1}`,
-        title: `Act ${index + 1}`,
-        summary: "",
-        thread: ""
-      }))
-    };
-    campaigns.push(campaign);
+    const summary = panel.querySelector("#new-campaign-summary").value.trim();
+    let campaign;
+    if (editingCampaignId) {
+      campaign = getCampaign(editingCampaignId);
+      if (!campaign) return;
+      while (campaign.acts.length < actCount) {
+        const index = campaign.acts.length;
+        campaign.acts.push({ id: `act-${index + 1}`, title: `Act ${index + 1}`, summary: "", thread: "" });
+      }
+      campaign.name = name;
+      campaign.summary = summary;
+      campaign.actCount = actCount;
+    } else {
+      campaign = {
+        id: createId("campaign"),
+        name,
+        summary,
+        actCount,
+        acts: Array.from({ length: actCount }, (_, index) => ({
+          id: `act-${index + 1}`,
+          title: `Act ${index + 1}`,
+          summary: "",
+          thread: ""
+        }))
+      };
+      campaigns.push(campaign);
+    }
     const saved = persistCampaigns();
-    panel.querySelector("#campaign-form").reset();
-    panel.querySelector("#new-campaign-act-count").value = "3";
-    panel.querySelector("#campaign-form-message").textContent = saved
-      ? "Campaign created. Select it from the Campaign tab when you're ready."
-      : "Campaign created for this visit, but couldn't be saved in this browser.";
+    resetCampaignForm(saved
+      ? editingCampaignId ? "Campaign updated." : "Campaign created. Select it from the Campaign tab when you're ready."
+      : editingCampaignId ? "Campaign updated for this visit, but couldn't be saved in this browser."
+        : "Campaign created for this visit, but couldn't be saved in this browser.");
+    if (activeCampaignId === campaign.id) {
+      drawTabs();
+      updateOverview();
+    }
     drawCampaignBuilderList();
   });
 }
@@ -497,9 +538,35 @@ function drawCampaignBuilderList() {
   const list = panel.querySelector("#campaign-list");
   if (!list) return;
   list.innerHTML = campaigns.map((campaign) => `<article class="campaign-list-card">
-    <div><h4>${escapeHtml(campaign.name)}</h4><p>${campaign.acts.length} ${campaign.acts.length === 1 ? "act" : "acts"} · ${escapeHtml(campaign.summary)}</p></div>
-    <button class="text-button" type="button" data-open-campaign="${escapeHtml(campaign.id)}">${campaign.id === activeCampaignId ? "Current campaign" : "Open campaign"}</button>
+    <div><h4>${escapeHtml(campaign.name)}</h4><p>${getActCount(campaign)} ${getActCount(campaign) === 1 ? "act" : "acts"} · ${escapeHtml(campaign.summary)}</p></div>
+    <div class="campaign-list-actions"><button class="text-button" type="button" data-edit-campaign="${escapeHtml(campaign.id)}">Edit</button><button class="text-button" type="button" data-open-campaign="${escapeHtml(campaign.id)}">${campaign.id === activeCampaignId ? "Current campaign" : "Open campaign"}</button></div>
   </article>`).join("");
+}
+
+function beginCampaignEdit(id) {
+  const campaign = getCampaign(id);
+  if (!campaign) return;
+  editingCampaignId = id;
+  panel.querySelector("#new-campaign-name").value = campaign.name;
+  panel.querySelector("#new-campaign-act-count").value = getActCount(campaign);
+  panel.querySelector("#new-campaign-summary").value = campaign.summary;
+  panel.querySelector("#campaign-form-title").textContent = "Edit campaign";
+  panel.querySelector("#save-campaign").textContent = "Save changes";
+  panel.querySelector("#cancel-campaign-edit").hidden = false;
+  panel.querySelector("#campaign-form-message").textContent = `Editing ${campaign.name}.`;
+  panel.querySelector("#new-campaign-name").focus();
+}
+
+function resetCampaignForm(message) {
+  const form = panel.querySelector("#campaign-form");
+  if (!form) return;
+  form.reset();
+  panel.querySelector("#new-campaign-act-count").value = "3";
+  panel.querySelector("#campaign-form-title").textContent = "Campaign details";
+  panel.querySelector("#save-campaign").textContent = "Create campaign";
+  panel.querySelector("#cancel-campaign-edit").hidden = true;
+  editingCampaignId = null;
+  if (message) panel.querySelector("#campaign-form-message").textContent = message;
 }
 
 function setActiveCampaign(id) {
@@ -517,18 +584,9 @@ function setActiveCampaign(id) {
   updateOverview();
 }
 
-function updateOverview() {
-  const label = document.querySelector("#active-campaign-label");
-  const actCount = document.querySelector("#campaign-act-count");
-  if (!label || !actCount) return;
-  const campaign = getActiveCampaign();
-  label.textContent = campaign.name;
-  actCount.textContent = `${campaign.acts.length} ${campaign.acts.length === 1 ? "act" : "acts"}`;
-}
-
 function updateAssetActOptions(select, campaignId, selectedAct = "") {
   const campaign = getCampaign(campaignId);
-  select.innerHTML = `<option value="">Campaign-wide / no act</option>${(campaign?.acts || []).map((act, index) => `<option value="${index}">Act ${index + 1} · ${escapeHtml(act.title)}</option>`).join("")}`;
+  select.innerHTML = `<option value="">Campaign-wide / no act</option>${(campaign?.acts || []).map((act, index) => `<option value="${index}">Act ${index + 1} · ${escapeHtml(act.title)}${index >= getActCount(campaign) ? " (Archived)" : ""}</option>`).join("")}`;
   select.value = String(selectedAct);
 }
 
@@ -559,7 +617,7 @@ function drawAssetLibrary() {
           <label for="asset-video">Video link<input id="asset-video" name="videoUrl" type="url" placeholder="https://..."></label>
           <label class="asset-field-wide" for="asset-image">Image URL<input id="asset-image" name="imageUrl" type="url" placeholder="https://..."></label>
         </div>
-        <div class="asset-form-footer"><button class="primary-button" id="save-asset" type="submit">Save asset</button><span id="asset-form-message" role="status">${assetStorageError ? "Previously saved assets couldn't be read. New entries can still be added." : "Assets are saved in this browser only."}</span></div>
+        <div class="asset-form-footer"><button class="primary-button" id="save-asset" type="submit">Save asset</button><span id="asset-form-message" role="status">${assetStorageError ? "Previously saved assets couldn't be read. New entries can still be added." : "Supabase isn't connected yet; assets are saved in this browser only."}</span></div>
       </form>
 
       <section class="asset-library" aria-labelledby="asset-library-title">
@@ -574,7 +632,7 @@ function drawAssetLibrary() {
         </div>
         <div id="asset-list" class="asset-list" aria-live="polite"></div>
       </section>
-      <p class="storage-note">${assetStorageError ? "Assets could not be saved in this browser." : "Assets are stored in this browser only; they are not synced between devices."}</p>
+      <p class="storage-note">${assetStorageError ? "Assets could not be saved in this browser." : "Supabase isn't connected yet. Assets are saved in this browser only, not synced between devices."}</p>
     </div>`;
 
   const form = panel.querySelector("#asset-form");
@@ -609,7 +667,7 @@ function drawAssetLibrary() {
     const currentAct = actFilter.value;
     const actChoices = campaigns.flatMap((campaign) => campaign.acts.map((act, index) => ({
       value: `${campaign.id}|${index}`,
-      label: `${campaign.name} · Act ${index + 1}: ${act.title}`
+      label: `${campaign.name} · Act ${index + 1}: ${act.title}${index >= getActCount(campaign) ? " (Archived)" : ""}`
     })));
     actFilter.innerHTML = `<option value="">All acts</option>${actChoices.map((choice) => `<option value="${escapeHtml(choice.value)}">${escapeHtml(choice.label)}</option>`).join("")}`;
     actFilter.value = actChoices.some((choice) => choice.value === currentAct) ? currentAct : "";
@@ -772,7 +830,7 @@ function updateOverview() {
   const actCount = document.querySelector("#campaign-act-count");
   const campaign = getActiveCampaign();
   if (label) label.textContent = campaign.name;
-  if (actCount) actCount.textContent = `${campaign.acts.length} ${campaign.acts.length === 1 ? "act" : "acts"}`;
+  if (actCount) actCount.textContent = `${getActCount(campaign)} ${getActCount(campaign) === 1 ? "act" : "acts"}`;
 }
 
 drawTabs();

@@ -86,10 +86,12 @@ h1 em { color: var(--ice); font-weight: 600; }
 .campaign-fields input, .campaign-fields textarea { width: 100%; padding: 10px 11px; border: 1px solid var(--line); border-radius: 5px; background: #111d2a; color: var(--ink); font: 12px/1.5 "DM Sans", sans-serif; letter-spacing: 0; }
 .campaign-fields textarea { min-height: 90px; resize: vertical; }
 .campaign-fields input:focus-visible, .campaign-fields textarea:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.field-help { margin: 10px 0 0; color: var(--muted); font-size: 10px; line-height: 1.5; }
 .campaign-list-items { display: grid; gap: 10px; }
 .campaign-list-card { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 15px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-raised); }
 .campaign-list-card h4 { margin: 0 0 5px; font-family: "Playfair Display", Georgia, serif; font-size: 17px; font-weight: 600; }
 .campaign-list-card p { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
+.campaign-list-actions { display: flex; flex: 0 0 auto; gap: 7px; }
 .storage-note { margin: 12px 2px 0; color: var(--muted); font-size: 10px; line-height: 1.6; }
 .asset-form, .asset-library { padding: 21px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
 .asset-form { margin-bottom: 30px; }
@@ -151,5 +153,5 @@ footer { display: flex; justify-content: space-between; padding: 17px 0 22px; bo
   .overview { align-items: stretch; flex-direction: column; gap: 20px; }.progress-card { width: 100%; flex-basis: auto; }.act-tab { padding: 13px 14px; }.act-heading h2 { font-size: 25px; }.asset-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }.campaign-toolbar select { min-width: 190px; }
 }
 @media (max-width: 520px) {
-  .shell { padding: 0 16px; }.topbar { height: 64px; }.topbar-meta { font-size: 8px; }.hero-copy { width: 100%; }.hero-art { width: 54%; opacity: .35; }.hero-description { max-width: 350px; }.encounter-grid, .asset-list { grid-template-columns: 1fr; }.act-heading { flex-direction: column; }.act-index { order: -1; }.act-content { padding-top: 24px; }.summary-meta { flex-direction: column; gap: 4px; }.asset-form, .asset-library, .campaign-form, .campaign-list { padding: 15px; }.asset-fields, .asset-filters, .campaign-fields { grid-template-columns: 1fr; }.asset-form-footer { align-items: flex-start; flex-direction: column; }.campaign-list-card { align-items: flex-start; flex-direction: column; }.campaign-toolbar { flex-direction: column; }.campaign-toolbar select { width: 100%; } footer { gap: 15px; font-size: 8px; }
+  .shell { padding: 0 16px; }.topbar { height: 64px; }.topbar-meta { font-size: 8px; }.hero-copy { width: 100%; }.hero-art { width: 54%; opacity: .35; }.hero-description { max-width: 350px; }.encounter-grid, .asset-list { grid-template-columns: 1fr; }.act-heading { flex-direction: column; }.act-index { order: -1; }.act-content { padding-top: 24px; }.summary-meta { flex-direction: column; gap: 4px; }.asset-form, .asset-library, .campaign-form, .campaign-list { padding: 15px; }.asset-fields, .asset-filters, .campaign-fields { grid-template-columns: 1fr; }.asset-form-footer { align-items: flex-start; flex-direction: column; }.campaign-list-card { align-items: flex-start; flex-direction: column; }.campaign-list-actions { width: 100%; }.campaign-toolbar { flex-direction: column; }.campaign-toolbar select { width: 100%; } footer { gap: 15px; font-size: 8px; }
 }
