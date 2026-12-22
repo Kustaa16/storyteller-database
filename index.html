@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#101a27" />
+    <meta name="description" content="A private, evolving referee's guide for a Dungeons & Dragons campaign." />
+    <title>Frost Maiden Campaign Guide</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="styles.css" />
+    <script src="app.js" defer></script>
+  </head>
+  <body>
+    <div class="shell">
+      <header class="topbar">
+        <a class="brand" href="#home" aria-label="Campaign guide home">
+          <span class="brand-mark" aria-hidden="true">✦</span>
+          <span>REFEREE'S LEDGER</span>
+        </a>
+        <div class="topbar-meta"><span class="status-dot"></span> PRIVATE WORKSPACE</div>
+      </header>
+
+      <main id="home">
+        <section class="hero">
+          <div class="hero-copy">
+            <p class="eyebrow">A CAMPAIGN IN PROGRESS</p>
+            <h1>Frost Maiden<br /><em>Campaign Guide</em></h1>
+            <p class="hero-description">A living home for the story, its people, places, and turning points. Follow the thread—or jump to wherever inspiration takes you.</p>
+          </div>
+          <div class="hero-art" aria-hidden="true">
+            <div class="moon"></div>
+            <div class="mountain mountain-back"></div>
+            <div class="mountain mountain-front"></div>
+            <span class="star star-one">✦</span><span class="star star-two">✧</span><span class="star star-three">·</span>
+            <div class="hero-caption">THE NORTH REMEMBERS</div>
+          </div>
+        </section>
+
+        <section class="overview" aria-label="Campaign overview">
+          <div class="overview-copy"><span class="section-kicker">YOUR STORY, AT A GLANCE</span><h2>Seven acts. One long winter.</h2><p>Choose an act to explore its summary and encounter outline. Nothing needs to be written in order.</p></div>
+          <div class="progress-card"><div class="progress-heading"><span>ACT I OUTLINE</span><strong id="progress-label">0 of 5 ready</strong></div><div class="progress-track"><span id="progress-bar"></span></div><p>Update an encounter's status as the campaign takes shape.</p></div>
+        </section>
+
+        <nav class="act-tabs" id="act-tabs" role="tablist" aria-label="Campaign acts"></nav>
+        <section class="act-panel" id="act-panel" role="tabpanel" aria-live="polite"></section>
+
+        <footer><span>REFEREE'S LEDGER</span><span>Built to grow with your campaign</span></footer>
+      </main>
+    </div>
+  </body>
+</html>
