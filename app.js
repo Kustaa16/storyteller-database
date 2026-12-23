@@ -85,7 +85,7 @@ let cloudReady = false;
 let cloudLoadPromise = null;
 let cloudSaveTimer = null;
 let cloudSaveQueue = Promise.resolve();
-let syncedRecords = { campaigns: new Map(), acts: new Map(), assets: new Map() };
+let syncedRecords = { campaigns: new Map(), acts: new Map(), assets: new Map(), assignments: new Map() };
 let localBackupKey = "";
 let localDataExistedAtStartup = false;
 let aboutText = defaultAboutText;
@@ -204,8 +204,7 @@ function activeCampaigns() {
 }
 
 function visibleAssets() {
-  const activeIds = new Set(activeCampaigns().map((campaign) => campaign.id));
-  return assetRecords.filter((asset) => activeIds.has(asset.campaignId));
+  return assetRecords;
 }
 
 function getActCount(campaign) {
@@ -237,6 +236,7 @@ function loadAssets() {
 }
 
 const assetRecords = loadAssets().map((asset) => {
+  if (Array.isArray(asset.assignments)) return asset;
   const oldCampaignName = typeof asset.campaign === "string" ? asset.campaign : defaultCampaignName;
   const campaign = getCampaign(asset.campaignId) || campaigns.find((item) => item.name.toLowerCase() === oldCampaignName.toLowerCase()) || createLegacyCampaign(oldCampaignName);
   let actIndex = Number.isInteger(asset.actIndex) ? asset.actIndex : null;
@@ -247,7 +247,7 @@ const assetRecords = loadAssets().map((asset) => {
   return {
     ...asset,
     id: typeof asset.id === "string" ? asset.id : createId(),
-    campaignId: campaign.id,
+    assignments: [{ id: createId(), campaignId: campaign.id, actIndex, encounter: typeof asset.encounter === "string" ? asset.encounter.replace(/^Act \d+ · /, "") : "" }],
     group: typeof asset.group === "string" && asset.group.trim() ? asset.group.trim() : defaultGroup,
     actIndex,
     encounter: typeof asset.encounter === "string" ? asset.encounter.replace(/^Act \d+ · /, "") : "",
@@ -273,7 +273,7 @@ if (!encountersSeeded) {
         seedKey,
         name,
         type: "Encounter",
-        campaignId: defaultCampaignId,
+        assignments: [{ id: createId(), campaignId: defaultCampaignId, actIndex, encounter: "" }],
         group: defaultGroup,
         actIndex,
         encounter: "",
@@ -368,18 +368,26 @@ function actRows() {
 function assetRows() {
   return assetRecords.map((asset) => ({
     id: asset.id,
-    campaign_id: asset.campaignId,
-    act_position: Number.isInteger(asset.actIndex) && asset.actIndex >= 0 ? asset.actIndex + 1 : null,
+    owner_id: currentUser.id,
     name: asset.name,
     asset_type: assetTypes.includes(asset.type) ? asset.type : "Other",
     asset_group: asset.group || defaultGroup,
-    encounter: asset.encounter || "",
     description: asset.text || "",
     status: statusOptions.includes(asset.status) ? asset.status : "Needs outline",
     audio_url: asset.audioUrl || "",
     video_url: asset.videoUrl || "",
     image_url: asset.imageUrl || ""
   }));
+}
+
+function assignmentRows() {
+  return assetRecords.flatMap((asset) => asset.assignments.map((assignment) => ({
+    id: assignment.id,
+    asset_id: asset.id,
+    campaign_id: assignment.campaignId,
+    act_position: Number.isInteger(assignment.actIndex) ? assignment.actIndex + 1 : null,
+    encounter: assignment.encounter || ""
+  })));
 }
 
 function recordSignature(row) {
@@ -415,7 +423,8 @@ function rememberSyncedRows() {
   syncedRecords = {
     campaigns: new Map(campaignRows().map((row) => [row.id, recordSignature(row)])),
     acts: new Map(actRows().map((row) => [row.id, recordSignature(row)])),
-    assets: new Map(assetRows().map((row) => [row.id, recordSignature(row)]))
+    assets: new Map(assetRows().map((row) => [row.id, recordSignature(row)])),
+    assignments: new Map(assignmentRows().map((row) => [row.id, recordSignature(row)]))
   };
 }
 
@@ -425,7 +434,16 @@ async function syncCloudChanges() {
   try {
     await upsertChangedRows("campaigns", campaignRows(), syncedRecords.campaigns);
     await upsertChangedRows("campaign_acts", actRows(), syncedRecords.acts);
-    await upsertChangedRows("campaign_assets", assetRows(), syncedRecords.assets);
+    await upsertChangedRows("shared_assets", assetRows(), syncedRecords.assets);
+    await upsertChangedRows("asset_assignments", assignmentRows(), syncedRecords.assignments);
+    const assignmentIds = new Set(assignmentRows().map((row) => row.id));
+    const deletedAssignments = [...syncedRecords.assignments.keys()].filter((id) => !assignmentIds.has(id));
+    for (let offset = 0; offset < deletedAssignments.length; offset += 100) {
+      const batch = deletedAssignments.slice(offset, offset + 100);
+      const { error } = await supabaseClient.from("asset_assignments").delete().in("id", batch);
+      if (error) throw error;
+      batch.forEach((id) => syncedRecords.assignments.delete(id));
+    }
     if (aboutText !== syncedAboutText) {
       const savedAbout = aboutText;
       const { error } = await supabaseClient.from("account_settings").upsert(
@@ -439,7 +457,7 @@ async function syncCloudChanges() {
     const deletedIds = [...syncedRecords.assets.keys()].filter((id) => !currentAssetIds.has(id));
     for (let offset = 0; offset < deletedIds.length; offset += 100) {
       const batch = deletedIds.slice(offset, offset + 100);
-      const { error } = await supabaseClient.from("campaign_assets").delete().in("id", batch);
+      const { error } = await supabaseClient.from("shared_assets").delete().in("id", batch);
       if (error) throw error;
       batch.forEach((id) => syncedRecords.assets.delete(id));
     }
@@ -473,7 +491,10 @@ function remapLocalIds() {
     });
   });
   assetRecords.forEach((asset) => {
-    asset.campaignId = campaignIdMap.get(asset.campaignId) || asset.campaignId;
+    asset.assignments.forEach((assignment) => {
+      assignment.campaignId = campaignIdMap.get(assignment.campaignId) || assignment.campaignId;
+      if (!hasUuid(assignment.id)) assignment.id = createId();
+    });
     if (!hasUuid(asset.id)) asset.id = createId();
   });
   activeCampaignId = campaignIdMap.get(previousActiveCampaignId) || campaigns[0].id;
@@ -502,7 +523,7 @@ function resetLocalDataToStarter() {
         seedKey,
         name,
         type: "Encounter",
-        campaignId: defaultCampaignId,
+        assignments: [{ id: createId(), campaignId: defaultCampaignId, actIndex, encounter: "" }],
         group: defaultGroup,
         actIndex,
         encounter: "",
@@ -578,15 +599,16 @@ async function importBrowserData(userId) {
   } catch (error) {
     throw new Error(`Could not record import progress in this browser: ${error.message}`);
   }
-  syncedRecords = { campaigns: new Map(), acts: new Map(), assets: new Map() };
+  syncedRecords = { campaigns: new Map(), acts: new Map(), assets: new Map(), assignments: new Map() };
   await upsertChangedRows("campaigns", campaignRows(), syncedRecords.campaigns);
   await upsertChangedRows("campaign_acts", actRows(), syncedRecords.acts);
-  await upsertChangedRows("campaign_assets", assetRows(), syncedRecords.assets);
+  await upsertChangedRows("shared_assets", assetRows(), syncedRecords.assets);
+  await upsertChangedRows("asset_assignments", assignmentRows(), syncedRecords.assignments);
   rememberSyncedRows();
   localStorage.removeItem(pendingKey);
 }
 
-function setCampaignsFromCloud(campaignRowsFromCloud, actsFromCloud, assetsFromCloud) {
+function setCampaignsFromCloud(campaignRowsFromCloud, actsFromCloud, assetsFromCloud, assignmentsFromCloud) {
   const actsByCampaign = new Map();
   actsFromCloud.forEach((act) => {
     if (!actsByCampaign.has(act.campaign_id)) actsByCampaign.set(act.campaign_id, []);
@@ -611,21 +633,22 @@ function setCampaignsFromCloud(campaignRowsFromCloud, actsFromCloud, assetsFromC
       acts
     };
   });
-  const campaignIds = new Set(loadedCampaigns.map((campaign) => campaign.id));
   const loadedAssets = assetsFromCloud.map((row) => ({
     id: row.id,
-    campaignId: row.campaign_id,
+    assignments: assignmentsFromCloud.filter((assignment) => assignment.asset_id === row.id).map((assignment) => ({
+      id: assignment.id, campaignId: assignment.campaign_id,
+      actIndex: Number.isInteger(assignment.act_position) ? assignment.act_position - 1 : null,
+      encounter: assignment.encounter || ""
+    })),
     group: row.asset_group,
-    actIndex: Number.isInteger(row.act_position) ? row.act_position - 1 : null,
     name: row.name,
     type: row.asset_type,
-    encounter: row.encounter || "",
     text: row.description || "",
     status: row.status,
     audioUrl: row.audio_url || "",
     videoUrl: row.video_url || "",
     imageUrl: row.image_url || ""
-  })).filter((asset) => campaignIds.has(asset.campaignId));
+  }));
   campaigns.splice(0, campaigns.length, ...loadedCampaigns);
   assetRecords.splice(0, assetRecords.length, ...loadedAssets);
   if (!activeCampaigns().some((campaign) => campaign.id === activeCampaignId)) activeCampaignId = activeCampaigns()[0]?.id || "";
@@ -643,11 +666,12 @@ async function connectUserToCloud(user) {
     userControls.hidden = true;
     showAuthMessage("Loading your private campaign data…");
     try {
-      const [cloudCampaigns, cloudActs, cloudAssets, settings] = await Promise.all([
+      const [cloudCampaigns, cloudActs, cloudAssets, settings, cloudAssignments] = await Promise.all([
         fetchAllRows("campaigns"),
         fetchAllRows("campaign_acts"),
-        fetchAllRows("campaign_assets"),
-        fetchAllRows("account_settings")
+        fetchAllRows("shared_assets"),
+        fetchAllRows("account_settings"),
+        fetchAllRows("asset_assignments")
       ]);
       aboutText = settings[0]?.about_text ?? defaultAboutText;
       syncedAboutText = aboutText;
@@ -664,7 +688,7 @@ async function connectUserToCloud(user) {
         setSyncStatus("Imported this browser's campaign data to Supabase", "success");
       } else {
         const preserved = preserveLocalDataBeforeCloudLoad(user.id);
-        setCampaignsFromCloud(cloudCampaigns, cloudActs, cloudAssets);
+        setCampaignsFromCloud(cloudCampaigns, cloudActs, cloudAssets, cloudAssignments);
         const cached = cacheCloudData();
         rememberSyncedRows();
         if (!cached) setSyncStatus("Loaded cloud data, but could not update the browser cache", "error");
@@ -832,7 +856,7 @@ function drawTabs() {
 function openPage(key) {
   currentTabKey = key;
   drawTabs();
-  if (!getActiveCampaign() && key !== "builder") {
+  if (!getActiveCampaign() && key !== "builder" && key !== "assets") {
     panel.innerHTML = `<div class="act-content"><p>No active campaigns. Create or restore one in Campaign Builder.</p></div>`;
     return;
   }
@@ -844,18 +868,16 @@ function openPage(key) {
 
 function groupNamesForCampaign(campaignId) {
   return [...new Set([defaultGroup, ...assetRecords
-    .filter((asset) => asset.campaignId === campaignId)
+    .filter((asset) => asset.assignments.some((assignment) => assignment.campaignId === campaignId))
     .map((asset) => asset.group)
     .filter(Boolean)])].sort();
 }
 
 function assetsForCampaign(campaignId) {
-  return assetRecords.filter((asset) => asset.campaignId === campaignId);
+  return assetRecords.filter((asset) => asset.assignments.some((assignment) => assignment.campaignId === campaignId));
 }
 
 function assetCard(asset, linkedAssets = []) {
-  const campaign = getCampaign(asset.campaignId);
-  const act = campaign && Number.isInteger(asset.actIndex) ? campaign.acts[asset.actIndex] : null;
   const imageUrl = safeHttpUrl(asset.imageUrl);
   const audioUrl = safeHttpUrl(asset.audioUrl);
   const videoUrl = safeHttpUrl(asset.videoUrl);
@@ -863,12 +885,15 @@ function assetCard(asset, linkedAssets = []) {
     audioUrl && `<a href="${escapeHtml(audioUrl)}" target="_blank" rel="noopener noreferrer">Listen</a>`,
     videoUrl && `<a href="${escapeHtml(videoUrl)}" target="_blank" rel="noopener noreferrer">Watch</a>`
   ].filter(Boolean).join("");
-  const location = [
-    campaign?.name || "Unknown campaign",
-    asset.group || defaultGroup,
-    act ? `Act ${Number(asset.actIndex) + 1} · ${act.title}` : "",
-    asset.encounter || ""
-  ].filter(Boolean).join(" · ");
+  const locations = asset.assignments.filter((assignment) => {
+    const campaign = getCampaign(assignment.campaignId);
+    return campaign && !campaign.isArchived;
+  }).map((assignment) => {
+    const campaign = getCampaign(assignment.campaignId);
+    const act = Number.isInteger(assignment.actIndex) ? campaign.acts[assignment.actIndex] : null;
+    return [campaign.name, act ? `Act ${assignment.actIndex + 1} · ${act.title}` : "", assignment.encounter].filter(Boolean).join(" · ");
+  });
+  const location = `${asset.group || defaultGroup} · ${locations.length ? locations.join(" | ") : "Unassigned"}`;
   const statusControl = asset.type === "Encounter"
     ? `<label class="asset-status"><span class="visually-hidden">Status for ${escapeHtml(asset.name)}</span><select data-asset-status="${escapeHtml(asset.id)}">${statusOptions.map((option) => `<option${option === asset.status ? " selected" : ""}>${option}</option>`).join("")}</select></label>`
     : "";
@@ -891,17 +916,21 @@ function assetCard(asset, linkedAssets = []) {
   </article>`;
 }
 
-function renderAssetCards(container, assets, emptyMessage) {
+function renderAssetCards(container, assets, emptyMessage, contextCampaignId = "", contextActIndex = null) {
   if (!assets.length) {
     container.innerHTML = `<p class="asset-empty">${escapeHtml(emptyMessage)}</p>`;
   } else {
     container.innerHTML = assets.map((asset) => {
       const linkedAssets = asset.type === "Encounter"
         ? assetRecords.filter((candidate) => candidate.id !== asset.id
-          && candidate.campaignId === asset.campaignId
-          && candidate.actIndex === asset.actIndex
           && candidate.type !== "Encounter"
-          && candidate.encounter?.trim().toLowerCase() === asset.name.trim().toLowerCase())
+          && candidate.assignments.some((link) => asset.assignments.some((encounterLink) =>
+            link.campaignId === encounterLink.campaignId
+            && link.actIndex === encounterLink.actIndex
+            && (!contextCampaignId || link.campaignId === contextCampaignId)
+            && (contextActIndex === null || link.actIndex === contextActIndex)
+            && !getCampaign(link.campaignId)?.isArchived
+            && link.encounter.trim().toLowerCase() === asset.name.trim().toLowerCase())))
         : [];
       return assetCard(asset, linkedAssets);
     }).join("");
@@ -956,7 +985,7 @@ function drawCampaignPage() {
       ? "Changes queued for Supabase sync"
       : "Browser cache unavailable; cloud sync status appears above.";
   });
-  renderAssetCards(panel.querySelector("#campaign-asset-list"), campaignAssets, "No assets in this group yet. Add assets from the Assets tab.");
+  renderAssetCards(panel.querySelector("#campaign-asset-list"), campaignAssets, "No assets in this group yet. Add assets from the Assets tab.", campaign.id);
 }
 
 function drawActPage(actIndex) {
@@ -966,9 +995,9 @@ function drawActPage(actIndex) {
     openPage("campaign");
     return;
   }
-  const actAssets = assetsForCampaign(campaign.id).filter((asset) => asset.actIndex === actIndex);
+  const actAssets = assetsForCampaign(campaign.id).filter((asset) => asset.assignments.some((assignment) => assignment.campaignId === campaign.id && assignment.actIndex === actIndex));
   const encounterAssets = actAssets.filter((asset) => asset.type === "Encounter");
-  const actLevelAssets = actAssets.filter((asset) => asset.type !== "Encounter" && !asset.encounter.trim());
+  const actLevelAssets = actAssets.filter((asset) => asset.type !== "Encounter" && asset.assignments.some((assignment) => assignment.campaignId === campaign.id && assignment.actIndex === actIndex && !assignment.encounter.trim()));
   panel.setAttribute("aria-labelledby", `tab-act-${actIndex}`);
   panel.innerHTML = `
     <div class="act-content">
@@ -1003,8 +1032,8 @@ function drawActPage(actIndex) {
     const saved = persistCampaigns();
     summarySaveState.textContent = saved ? "Changes queued for Supabase sync" : "Browser cache unavailable; cloud sync status appears above.";
   });
-  renderAssetCards(panel.querySelector("#act-encounter-list"), encounterAssets, "No encounters are assigned to this act yet.");
-  renderAssetCards(panel.querySelector("#act-level-asset-list"), actLevelAssets, "No act-level assets yet. Add an asset, choose this campaign and act, and leave Related encounter empty.");
+  renderAssetCards(panel.querySelector("#act-encounter-list"), encounterAssets, "No encounters are assigned to this act yet.", campaign.id, actIndex);
+  renderAssetCards(panel.querySelector("#act-level-asset-list"), actLevelAssets, "No act-level assets yet. Add an asset, choose this campaign and act, and leave Related encounter empty.", campaign.id, actIndex);
 }
 
 function drawCampaignBuilder() {
@@ -1218,9 +1247,9 @@ function updateAssetActOptions(select, campaignId, selectedAct = "") {
 }
 
 function updateEncounterSuggestions(campaignId, select, selectedAct = "", selectedEncounter = "") {
-  const encounters = assetRecords.filter((asset) => asset.campaignId === campaignId
-    && asset.type === "Encounter"
-    && (selectedAct === "" || asset.actIndex === Number(selectedAct)));
+  const encounters = assetRecords.filter((asset) => asset.type === "Encounter"
+    && asset.assignments.some((assignment) => assignment.campaignId === campaignId
+      && (selectedAct === "" || assignment.actIndex === Number(selectedAct))));
   const options = [`<option value="">No related encounter</option>`, ...encounters.map((asset) => `<option value="${escapeHtml(asset.name)}">${escapeHtml(asset.name)}</option>`)];
   if (selectedEncounter && !encounters.some((asset) => asset.name === selectedEncounter)) {
     options.push(`<option value="${escapeHtml(selectedEncounter)}">Existing link (outside this act): ${escapeHtml(selectedEncounter)}</option>`);
@@ -1243,10 +1272,8 @@ function drawAssetLibrary() {
         <div class="asset-fields">
           <label for="asset-name">Name<input id="asset-name" name="name" required maxlength="120" placeholder="e.g. Stormrider's Grace"></label>
           <label for="asset-type">Type<select id="asset-type" name="type" required><option value="">Choose a type</option>${assetTypes.map((type) => `<option>${type}</option>`).join("")}</select></label>
-          <label for="asset-campaign">Campaign<select id="asset-campaign" name="campaignId" required>${activeCampaigns().map((campaign) => `<option value="${escapeHtml(campaign.id)}"${campaign.id === activeCampaignId ? " selected" : ""}>${escapeHtml(campaign.name)}</option>`).join("")}</select></label>
           <label for="asset-group">Group<input id="asset-group" name="group" required maxlength="80" value="${defaultGroup}" list="asset-group-options"><datalist id="asset-group-options"></datalist></label>
-          <label for="asset-act">Act<select id="asset-act" name="actIndex"></select></label>
-          <label for="asset-encounter">Related encounter<select id="asset-encounter" name="encounter"><option value="">No related encounter</option></select></label>
+          <div class="asset-field-wide"><strong>Campaign associations</strong><p>Use + to add another campaign, act, or encounter. Remove all rows to leave this asset unassigned.</p><div id="asset-assignments"></div><button type="button" id="add-assignment">+ Add association</button></div>
           <label class="asset-field-wide" for="asset-text">Description / notes<textarea id="asset-text" name="text" rows="4" placeholder="Add the details you want to keep with this asset."></textarea></label>
           <label for="asset-audio">Audio link<input id="asset-audio" name="audioUrl" type="url" placeholder="https://..."></label>
           <label for="asset-video">Video link<input id="asset-video" name="videoUrl" type="url" placeholder="https://..."></label>
@@ -1274,19 +1301,47 @@ function drawAssetLibrary() {
   const assetList = panel.querySelector("#asset-list");
   const formMessage = panel.querySelector("#asset-form-message");
   const cancelEdit = panel.querySelector("#cancel-asset-edit");
-  const campaignSelect = panel.querySelector("#asset-campaign");
-  const actSelect = panel.querySelector("#asset-act");
+  const assignmentList = form.querySelector("#asset-assignments");
   const typeFilter = panel.querySelector("#filter-type");
   const campaignFilter = panel.querySelector("#filter-campaign");
   const groupFilter = panel.querySelector("#filter-group");
   const actFilter = panel.querySelector("#filter-act");
   const encounterFilter = panel.querySelector("#filter-encounter");
   const search = panel.querySelector("#asset-search");
-  const encounterSelect = form.querySelector("#asset-encounter");
   const groupSuggestions = panel.querySelector("#asset-group-options");
-  updateAssetActOptions(actSelect, campaignSelect.value);
-  updateEncounterSuggestions(campaignSelect.value, encounterSelect, actSelect.value);
-  groupSuggestions.innerHTML = groupNamesForCampaign(campaignSelect.value).map((group) => `<option value="${escapeHtml(group)}">`).join("");
+  groupSuggestions.innerHTML = [...new Set(assetRecords.map((asset) => asset.group).filter(Boolean))].sort().map((group) => `<option value="${escapeHtml(group)}">`).join("");
+
+  function addAssignment(assignment = {}) {
+    const row = document.createElement("div");
+    row.className = "asset-assignment-row";
+    row.dataset.id = assignment.id || createId();
+    row.innerHTML = `<label>Campaign<select class="assignment-campaign" required>${activeCampaigns().map((campaign) => `<option value="${escapeHtml(campaign.id)}">${escapeHtml(campaign.name)}</option>`).join("")}</select></label>
+      <label>Act<select class="assignment-act"></select></label>
+      <label>Related encounter<select class="assignment-encounter"></select></label>
+      <button type="button" class="remove-assignment">Remove</button>`;
+    assignmentList.appendChild(row);
+    const campaign = row.querySelector(".assignment-campaign");
+    const act = row.querySelector(".assignment-act");
+    const encounter = row.querySelector(".assignment-encounter");
+    campaign.value = assignment.campaignId || activeCampaignId;
+    updateAssetActOptions(act, campaign.value, Number.isInteger(assignment.actIndex) ? assignment.actIndex : "");
+    updateEncounterSuggestions(campaign.value, encounter, act.value, assignment.encounter || "");
+    campaign.addEventListener("change", () => {
+      updateAssetActOptions(act, campaign.value);
+      updateEncounterSuggestions(campaign.value, encounter, act.value);
+    });
+    act.addEventListener("change", () => updateEncounterSuggestions(campaign.value, encounter, act.value));
+    row.querySelector(".remove-assignment").addEventListener("click", () => row.remove());
+  }
+  form.querySelector("#add-assignment").addEventListener("click", () => {
+    if (activeCampaigns().length) addAssignment();
+    else formMessage.textContent = "Create or restore a campaign before adding an association.";
+  });
+  form.addEventListener("edit-assignments", (event) => {
+    assignmentList.replaceChildren();
+    event.detail.filter((assignment) => activeCampaigns().some((campaign) => campaign.id === assignment.campaignId)).forEach(addAssignment);
+  });
+  if (activeCampaigns().length) addAssignment();
 
   function renderAssetList() {
     const availableAssets = visibleAssets();
@@ -1309,21 +1364,24 @@ function drawAssetLibrary() {
     actFilter.value = actChoices.some((choice) => choice.value === currentAct) ? currentAct : "";
 
     const currentEncounter = encounterFilter.value;
-    const encounters = [...new Set(availableAssets.map((asset) => asset.encounter).filter(Boolean))].sort();
+    const encounters = [...new Set(availableAssets.flatMap((asset) => asset.assignments.filter((assignment) => activeCampaigns().some((campaign) => campaign.id === assignment.campaignId)).map((assignment) => assignment.encounter)).filter(Boolean))].sort();
     encounterFilter.innerHTML = `<option value="">All encounters</option>${encounters.map((encounter) => `<option value="${escapeHtml(encounter)}">${escapeHtml(encounter)}</option>`).join("")}`;
     encounterFilter.value = encounters.includes(currentEncounter) ? currentEncounter : "";
 
     const query = search.value.trim().toLowerCase();
     const matchingAssets = availableAssets.filter((asset) => {
-      const campaign = getCampaign(asset.campaignId);
-      const act = campaign && Number.isInteger(asset.actIndex) ? campaign.acts[asset.actIndex] : null;
-      const searchable = [asset.name, campaign?.name, asset.group, act?.title, asset.encounter, asset.text, asset.audioUrl, asset.videoUrl, asset.imageUrl].join(" ").toLowerCase();
-      const actValue = Number.isInteger(asset.actIndex) ? `${asset.campaignId}|${asset.actIndex}` : "";
+      const links = asset.assignments.filter((assignment) => activeCampaigns().some((campaign) => campaign.id === assignment.campaignId));
+      const locations = links.map((assignment) => {
+        const campaign = getCampaign(assignment.campaignId);
+        return [campaign.name, campaign.acts[assignment.actIndex]?.title, assignment.encounter].join(" ");
+      });
+      const searchable = [asset.name, ...locations, asset.group, asset.text, asset.audioUrl, asset.videoUrl, asset.imageUrl].join(" ").toLowerCase();
       return (!typeFilter.value || asset.type === typeFilter.value)
-        && (!campaignFilter.value || asset.campaignId === campaignFilter.value)
         && (!groupFilter.value || asset.group === groupFilter.value)
-        && (!actFilter.value || actValue === actFilter.value)
-        && (!encounterFilter.value || asset.encounter === encounterFilter.value)
+        && ((!campaignFilter.value && !actFilter.value && !encounterFilter.value) || links.some((assignment) =>
+          (!campaignFilter.value || assignment.campaignId === campaignFilter.value)
+          && (!actFilter.value || `${assignment.campaignId}|${assignment.actIndex}` === actFilter.value)
+          && (!encounterFilter.value || assignment.encounter === encounterFilter.value)))
         && (!query || searchable.includes(query));
     });
     panel.querySelector("#asset-count").textContent = `${matchingAssets.length} of ${availableAssets.length} shown`;
@@ -1332,27 +1390,16 @@ function drawAssetLibrary() {
 
   function resetAssetForm(message) {
     form.reset();
-    campaignSelect.value = activeCampaignId;
     form.querySelector("#asset-group").value = defaultGroup;
     form.querySelector("#asset-type").value = "";
-    updateAssetActOptions(actSelect, campaignSelect.value);
-    updateEncounterSuggestions(campaignSelect.value, encounterSelect, actSelect.value);
+    assignmentList.replaceChildren();
+    if (activeCampaigns().length) addAssignment();
     editingAssetId = null;
     panel.querySelector("#asset-form-title").textContent = "New asset";
     panel.querySelector("#save-asset").textContent = "Save asset";
     cancelEdit.hidden = true;
     if (message) formMessage.textContent = message;
   }
-
-  campaignSelect.addEventListener("change", () => {
-    updateAssetActOptions(actSelect, campaignSelect.value);
-    updateEncounterSuggestions(campaignSelect.value, encounterSelect, actSelect.value);
-    groupSuggestions.innerHTML = groupNamesForCampaign(campaignSelect.value).map((group) => `<option value="${escapeHtml(group)}">`).join("");
-    form.querySelector("#asset-group").value = defaultGroup;
-  });
-  actSelect.addEventListener("change", () => {
-    updateEncounterSuggestions(campaignSelect.value, encounterSelect, actSelect.value);
-  });
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -1370,16 +1417,42 @@ function drawAssetLibrary() {
       linkValues[id] = safeUrl;
     }
     const existing = assetRecords.find((asset) => asset.id === editingAssetId);
-    const rawActIndex = actSelect.value;
+    const archivedAssignments = (existing?.assignments || []).filter((assignment) => !activeCampaigns().some((campaign) => campaign.id === assignment.campaignId));
+    const assignments = [...archivedAssignments, ...Array.from(assignmentList.children, (row) => ({
+      id: row.dataset.id,
+      campaignId: row.querySelector(".assignment-campaign").value,
+      actIndex: row.querySelector(".assignment-act").value === "" ? null : Number(row.querySelector(".assignment-act").value),
+      encounter: row.querySelector(".assignment-encounter").value
+    }))];
+    const keys = assignments.map((assignment) => JSON.stringify([assignment.campaignId, assignment.actIndex, assignment.encounter]));
+    if (new Set(keys).size !== keys.length) {
+      formMessage.textContent = "Remove duplicate associations before saving.";
+      return;
+    }
+    const newName = form.querySelector("#asset-name").value.trim();
+    if (existing?.type === "Encounter" && existing.name !== newName) {
+      const matchesOldLocation = (link) => existing.assignments.some((old) =>
+        link.campaignId === old.campaignId && link.actIndex === old.actIndex);
+      const linkedAssignments = assetRecords.filter((candidate) => candidate.id !== existing.id && candidate.type !== "Encounter")
+        .flatMap((candidate) => candidate.assignments)
+        .filter((link) => matchesOldLocation(link) && link.encounter.trim().toLowerCase() === existing.name.trim().toLowerCase());
+      const ambiguous = assetRecords.some((candidate) => candidate.id !== existing.id && candidate.type === "Encounter"
+        && candidate.name.trim().toLowerCase() === existing.name.trim().toLowerCase()
+        && candidate.assignments.some((link) => linkedAssignments.some((linked) =>
+          link.campaignId === linked.campaignId && link.actIndex === linked.actIndex)));
+      if (ambiguous) {
+        formMessage.textContent = "This encounter shares a name and location with another encounter. Resolve the duplicate before renaming it.";
+        return;
+      }
+      linkedAssignments.forEach((link) => { link.encounter = newName; });
+    }
     const asset = {
       id: editingAssetId || createId(),
       seedKey: existing?.seedKey,
-      name: form.querySelector("#asset-name").value.trim(),
+      name: newName,
       type: form.querySelector("#asset-type").value,
-      campaignId: campaignSelect.value,
+      assignments,
       group: form.querySelector("#asset-group").value.trim(),
-      actIndex: rawActIndex === "" ? null : Number(rawActIndex),
-      encounter: form.querySelector("#asset-encounter").value.trim(),
       text: form.querySelector("#asset-text").value.trim(),
       status: existing?.status || "Needs outline",
       audioUrl: linkValues["asset-audio"],
@@ -1411,12 +1484,8 @@ function beginAssetEdit(id) {
   editingAssetId = asset.id;
   form.querySelector("#asset-name").value = asset.name || "";
   form.querySelector("#asset-type").value = asset.type || "";
-  form.querySelector("#asset-campaign").value = asset.campaignId;
-  const actSelect = form.querySelector("#asset-act");
-  updateAssetActOptions(actSelect, asset.campaignId, Number.isInteger(asset.actIndex) ? asset.actIndex : "");
-  updateEncounterSuggestions(asset.campaignId, form.querySelector("#asset-encounter"), actSelect.value, asset.encounter || "");
+  form.dispatchEvent(new CustomEvent("edit-assignments", { detail: asset.assignments }));
   form.querySelector("#asset-group").value = asset.group || defaultGroup;
-  form.querySelector("#asset-encounter").value = asset.encounter || "";
   form.querySelector("#asset-text").value = asset.text || "";
   form.querySelector("#asset-audio").value = asset.audioUrl || "";
   form.querySelector("#asset-video").value = asset.videoUrl || "";
@@ -1457,7 +1526,7 @@ function bindAssetActions(container) {
 
 function renderCurrentPage() {
   drawTabs();
-  if (!getActiveCampaign() && currentTabKey !== "builder") {
+  if (!getActiveCampaign() && currentTabKey !== "builder" && currentTabKey !== "assets") {
     panel.innerHTML = `<div class="act-content"><p>No active campaigns. Create or restore one in Campaign Builder.</p></div>`;
     updateOverview();
     return;

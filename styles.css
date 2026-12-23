@@ -138,6 +138,9 @@ h1 em { color: var(--ice); font-weight: 600; }
 .asset-fields input:focus-visible, .asset-fields select:focus-visible, .asset-fields textarea:focus-visible, .asset-filters input:focus-visible, .asset-filters select:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 .asset-fields input::placeholder, .asset-fields textarea::placeholder, .asset-filters input::placeholder { color: var(--faint); }
 .asset-field-wide { grid-column: 1 / -1; }
+.asset-assignment-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; align-items: end; gap: 10px; margin: 12px 0; }
+.asset-assignment-row button, #add-assignment { padding: 9px; border: 1px solid var(--line); border-radius: 5px; background: transparent; color: var(--ice); cursor: pointer; }
+.asset-field-wide > p { margin: 6px 0; color: var(--muted); font-size: 11px; }
 .asset-form-footer { justify-content: flex-start; margin-top: 17px; }
 .primary-button { padding: 10px 15px; border: 1px solid var(--gold); border-radius: 5px; background: var(--gold); color: #17212b; font-size: 11px; font-weight: 700; cursor: pointer; }
 .primary-button:hover { background: #e0bb7b; }
@@ -192,6 +195,7 @@ footer { display: flex; justify-content: space-between; padding: 17px 0 22px; bo
 @media (max-width: 760px) {
   .shell { padding: 0 22px; }.hero { min-height: 310px; }.hero-copy { width: 78%; padding: 45px 0; }.hero-art { width: 62%; opacity: .65; }.moon { right: 12%; width: 72px; height: 72px; }.mountain-back { right: -34%; }.mountain-front { right: -10%; }
   .overview { align-items: stretch; flex-direction: column; gap: 20px; }.progress-card { width: 100%; flex-basis: auto; }.act-tab { padding: 13px 14px; }.act-heading h2 { font-size: 25px; }.asset-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }.campaign-toolbar select { min-width: 190px; }
+  .asset-assignment-row { grid-template-columns: 1fr; }
 }
 @media (max-width: 520px) {
   .shell { padding: 0 16px; }.topbar { min-height: 64px; height: auto; flex-wrap: wrap; gap: 8px; padding: 12px 0; }.topbar-meta { font-size: 8px; }.user-controls { width: 100%; justify-content: flex-start; flex-wrap: wrap; }.auth-panel { margin: 35px auto 70px; padding: 20px; }.hero-copy { width: 100%; }.hero-art { width: 54%; opacity: .35; }.hero-description { max-width: 350px; }.encounter-grid, .asset-list { grid-template-columns: 1fr; }.act-heading { flex-direction: column; }.act-index { order: -1; }.act-content { padding-top: 24px; }.summary-meta { flex-direction: column; gap: 4px; }.asset-form, .asset-library, .campaign-form, .campaign-list { padding: 15px; }.asset-fields, .asset-filters, .campaign-fields, .act-title-grid { grid-template-columns: 1fr; }.asset-form-footer { align-items: flex-start; flex-direction: column; }.campaign-list-card { align-items: flex-start; flex-direction: column; }.campaign-list-actions { width: 100%; }.campaign-toolbar { flex-direction: column; }.campaign-toolbar select { width: 100%; } footer { gap: 15px; font-size: 8px; }
