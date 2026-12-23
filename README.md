@@ -10,7 +10,7 @@ Open `index.html` in a browser, or serve this folder with any static web server.
 
 - Campaign Builder creates campaigns with a chosen act count and brief summary.
 - Existing campaigns can be edited. Reducing the act count hides later acts without deleting their summaries or assets.
-- Deleting a campaign removes it from normal views but preserves its acts and assets; restore it from Removed campaigns in Campaign Builder.
+- Deleting a campaign removes it from normal views; restore it from Removed campaigns in Campaign Builder, or permanently delete it there. Permanent deletion removes the campaign, its acts and associations, but leaves assets in the library. Reload other open sessions to avoid saving stale campaign data.
 - The signed-in user's About text can be edited on the home page and is stored per account in Supabase.
 - Act names are editable in Campaign Builder, and selecting a campaign refreshes its act tabs and campaign-specific asset lists.
 - Campaign overview shows the selected campaign's editable brief summary and selected asset group (initially `Trial of the Frost Maiden: Main`).
@@ -26,7 +26,7 @@ Open `index.html` in a browser, or serve this folder with any static web server.
 - Apply `supabase/migrations/20261223000000_campaign_archive_and_account_settings.sql` after the initial schema and before deploying the campaign archive and About features. It adds account-scoped settings protected by Row Level Security.
 - Apply `supabase/migrations/20261223010000_shared_assets.sql` before deploying shared assets. It copies existing assets and associations, including archived campaigns, to owner-protected tables and leaves the original table as a read-only backup. Pause editing in all browser sessions during this migration and deployment; older app versions cannot save asset changes afterward. Reload all sessions once the new site is deployed.
 - In Supabase **Authentication → URL Configuration**, set the Site URL and add the exact origin used to open this app to the Redirect URLs list. Account confirmation links return to that origin.
-- On the first sign-in, if the cloud database has no campaigns, the app imports this browser's saved campaigns and assets. If cloud campaigns already exist, cloud data takes precedence; older browser data is preserved locally and can be downloaded from the app.
+- On the first sign-in, if the cloud database is uninitialized, the app imports this browser's saved campaigns and assets. Once initialized, cloud data takes precedence, including an empty campaign list; older browser data is preserved locally and can be downloaded from the app.
 - Cloud edits sync automatically, but live updates between simultaneously open browser sessions are not enabled yet; reload the other session to fetch the latest data.
 - Responsive layout for desktop and mobile.
 

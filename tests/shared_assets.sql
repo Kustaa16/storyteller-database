@@ -37,6 +37,23 @@ begin
  exception when insufficient_privilege then null;
  end;
 end $$;
+insert into public.campaigns (id, owner_id, name) values
+ ('dddddddd-dddd-4ddd-8ddd-dddddddddddd','11111111-1111-4111-8111-111111111111','Kept');
+insert into public.campaign_acts (campaign_id, position, title) values
+ ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',1,'Deleted act');
+insert into public.asset_assignments (asset_id, campaign_id) values
+ ('cccccccc-cccc-4ccc-8ccc-cccccccccccc','dddddddd-dddd-4ddd-8ddd-dddddddddddd');
+delete from public.campaigns where id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' and is_archived;
+do $$
+begin
+ if exists (select from public.campaigns where id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+   or exists (select from public.campaign_acts where campaign_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+   or exists (select from public.asset_assignments where campaign_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+ then raise exception 'campaign or dependent rows remain'; end if;
+ if not exists (select from public.shared_assets where id='cccccccc-cccc-4ccc-8ccc-cccccccccccc')
+   or not exists (select from public.asset_assignments where asset_id='cccccccc-cccc-4ccc-8ccc-cccccccccccc' and campaign_id='dddddddd-dddd-4ddd-8ddd-dddddddddddd')
+ then raise exception 'asset or remaining association was deleted'; end if;
+end $$;
 select set_config('request.jwt.claim.sub','22222222-2222-4222-8222-222222222222',false);
 do $$
 begin

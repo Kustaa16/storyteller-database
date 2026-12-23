@@ -77,6 +77,7 @@ let campaignStorageError = false;
 let assetStorageError = false;
 let editingAssetId = null;
 let editingCampaignId = null;
+const deletingCampaignIds = new Set();
 let campaignActTitleDrafts = new Map();
 let currentTabKey = "campaign";
 let selectedGroup = defaultGroup;
@@ -137,6 +138,7 @@ function loadCampaigns() {
       const saved = JSON.parse(stored);
       if (Array.isArray(saved)) {
         const valid = saved.filter((campaign) => campaign && typeof campaign.id === "string" && typeof campaign.name === "string" && Array.isArray(campaign.acts));
+        if (saved.length === 0 && localStorage.getItem(cloudOwnerStorageKey)) return [];
         if (valid.length) {
           if (!localStorage.getItem(cloudOwnerStorageKey) && !valid.some((campaign) => campaign.id === defaultCampaignId)) valid.unshift(createInitialCampaign());
           valid.forEach((campaign) => {
@@ -677,11 +679,13 @@ async function connectUserToCloud(user) {
       syncedAboutText = aboutText;
       document.querySelector("#about-text").textContent = aboutText;
       const pendingImport = localStorage.getItem(pendingImportStorageKey(user.id)) === "true";
+      if (!cloudCampaigns.length && (cloudActs.length || cloudAssignments.length)) {
+        throw new Error("The database contains campaign records without a campaign. Please contact support before continuing.");
+      }
       if (pendingImport) {
         await importBrowserData(user.id);
         setSyncStatus("Finished importing this browser's campaign data to Supabase", "success");
-      } else if (cloudCampaigns.length === 0) {
-        if (cloudActs.length || cloudAssets.length) throw new Error("The database contains campaign records without a campaign. Please contact support before continuing.");
+      } else if (!cloudCampaigns.length && !cloudAssets.length && !settings.length) {
         const existingOwner = localStorage.getItem(cloudOwnerStorageKey);
         if (existingOwner && existingOwner !== user.id) resetLocalDataToStarter();
         await importBrowserData(user.id);
@@ -1058,7 +1062,7 @@ function drawCampaignBuilder() {
       <section class="campaign-list" aria-labelledby="campaign-list-title">
         <div class="asset-library-heading"><div><p class="section-kicker">YOUR PROJECTS</p><h3 id="campaign-list-title">Campaigns</h3></div><span class="asset-count" id="active-campaign-count">${activeCampaigns().length} ACTIVE</span></div>
         <div id="campaign-list" class="campaign-list-items"></div>
-        <details class="archived-campaigns"><summary>Removed campaigns (restore)</summary><div id="archived-campaign-list" class="campaign-list-items"></div></details>
+        <details class="archived-campaigns"><summary>Removed campaigns</summary><div id="archived-campaign-list" class="campaign-list-items"></div></details>
       </section>
     </div>`;
   const list = panel.querySelector("#campaign-list");
@@ -1076,7 +1080,9 @@ function drawCampaignBuilder() {
   });
   panel.querySelector("#archived-campaign-list").addEventListener("click", (event) => {
     const restoreButton = event.target.closest("[data-restore-campaign]");
+    const deleteButton = event.target.closest("[data-delete-campaign-permanently]");
     if (restoreButton) restoreCampaign(restoreButton.dataset.restoreCampaign);
+    else if (deleteButton) void deleteCampaignPermanently(deleteButton.dataset.deleteCampaignPermanently);
   });
   panel.querySelector("#cancel-campaign-edit").addEventListener("click", () => resetCampaignForm("Edit cancelled."));
   panel.querySelector("#campaign-form").addEventListener("submit", (event) => {
@@ -1145,7 +1151,7 @@ function drawCampaignBuilderList() {
     <div class="campaign-list-actions"><button class="text-button" type="button" data-edit-campaign="${escapeHtml(campaign.id)}">Edit</button><button class="text-button" type="button" data-open-campaign="${escapeHtml(campaign.id)}">${campaign.id === activeCampaignId ? "Current campaign" : "Open campaign"}</button><button class="text-button" type="button" data-remove-campaign="${escapeHtml(campaign.id)}">Delete</button></div>
   </article>`).join("") || `<p>No active campaigns.</p>`;
   const archived = campaigns.filter((campaign) => campaign.isArchived);
-  panel.querySelector("#archived-campaign-list").innerHTML = archived.map((campaign) => `<article class="campaign-list-card"><div><h4>${escapeHtml(campaign.name)}</h4></div><button class="text-button" type="button" data-restore-campaign="${escapeHtml(campaign.id)}">Restore</button></article>`).join("") || `<p>No removed campaigns.</p>`;
+  panel.querySelector("#archived-campaign-list").innerHTML = archived.map((campaign) => `<article class="campaign-list-card"><div><h4>${escapeHtml(campaign.name)}</h4></div><div class="campaign-list-actions"><button class="text-button" type="button" data-delete-campaign-permanently="${escapeHtml(campaign.id)}"${deletingCampaignIds.has(campaign.id) ? " disabled" : ""}>Delete permanently</button><button class="text-button" type="button" data-restore-campaign="${escapeHtml(campaign.id)}"${deletingCampaignIds.has(campaign.id) ? " disabled" : ""}>Restore</button></div></article>`).join("") || `<p>No removed campaigns.</p>`;
 }
 
 function archiveCampaign(id) {
@@ -1163,7 +1169,7 @@ function archiveCampaign(id) {
 
 function restoreCampaign(id) {
   const campaign = getCampaign(id);
-  if (!campaign || !campaign.isArchived) return;
+  if (!campaign || !campaign.isArchived || deletingCampaignIds.has(id)) return;
   const hadActiveCampaign = Boolean(getActiveCampaign());
   campaign.isArchived = false;
   if (!hadActiveCampaign) activeCampaignId = campaign.id;
@@ -1171,6 +1177,51 @@ function restoreCampaign(id) {
   drawTabs();
   updateOverview();
   drawCampaignBuilderList();
+}
+
+async function deleteCampaignPermanently(id) {
+  const campaign = getCampaign(id);
+  if (!campaign || !campaign.isArchived || deletingCampaignIds.has(id)) return;
+  if (!window.confirm(`Permanently delete "${campaign.name}"? This cannot be undone. Its acts, summaries, and asset associations will be deleted. Assets, including encounters, will remain in your library.`)) return;
+
+  deletingCampaignIds.add(id);
+  drawCampaignBuilderList();
+  clearTimeout(cloudSaveTimer);
+  cloudSaveQueue = cloudSaveQueue.then(async () => {
+    if (!await syncCloudChanges()) return;
+    try {
+      // Mark an initialized account so deleting its last campaign does not trigger a new import.
+      const { error: settingsError } = await supabaseClient.from("account_settings").upsert(
+        { id: currentUser.id, about_text: aboutText }, { onConflict: "id", ignoreDuplicates: true }
+      );
+      if (settingsError) throw settingsError;
+      const { data, error } = await supabaseClient.from("campaigns")
+        .delete().eq("id", id).eq("is_archived", true).select("id");
+      if (error) throw error;
+      if (data.length !== 1) throw new Error("The campaign may have been restored or removed elsewhere. Reload and try again.");
+
+      const campaignIndex = campaigns.findIndex((item) => item.id === id);
+      if (campaignIndex >= 0) campaigns.splice(campaignIndex, 1);
+      syncedRecords.campaigns.delete(id);
+      campaign.acts.forEach((act) => syncedRecords.acts.delete(act.id));
+      assetRecords.forEach((asset) => {
+        asset.assignments = asset.assignments.filter((assignment) => {
+          if (assignment.campaignId !== id) return true;
+          syncedRecords.assignments.delete(assignment.id);
+          return false;
+        });
+      });
+      if (cacheCloudData()) setSyncStatus("Campaign permanently deleted", "success");
+      else setSyncStatus("Campaign deleted, but the browser cache could not be updated", "error");
+    } catch (error) {
+      console.error("Could not permanently delete campaign:", error);
+      setSyncStatus(`Permanent deletion failed: ${error.message || "Please retry."}`, "error");
+    }
+  }).finally(() => {
+    deletingCampaignIds.delete(id);
+    drawCampaignBuilderList();
+  });
+  await cloudSaveQueue;
 }
 
 function beginCampaignEdit(id) {
