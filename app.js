@@ -52,6 +52,7 @@ const initialActs = [
 const defaultCampaignId = "trial-of-the-frost-maiden";
 const defaultCampaignName = "Trial of the Frost Maiden";
 const defaultGroup = "Main";
+const defaultAboutText = "A living home for the story, its people, places, and turning points. Follow the thread—or jump to wherever inspiration takes you.";
 const campaignStorageKey = "frost-maiden-guide-campaigns-v1";
 const activeCampaignStorageKey = "frost-maiden-guide-active-campaign-v1";
 const assetStorageKey = "frost-maiden-guide-assets-v1";
@@ -87,6 +88,8 @@ let cloudSaveQueue = Promise.resolve();
 let syncedRecords = { campaigns: new Map(), acts: new Map(), assets: new Map() };
 let localBackupKey = "";
 let localDataExistedAtStartup = false;
+let aboutText = defaultAboutText;
+let syncedAboutText = defaultAboutText;
 try {
   localDataExistedAtStartup = Boolean(localStorage.getItem(campaignStorageKey) || localStorage.getItem(assetStorageKey));
 } catch {
@@ -135,7 +138,7 @@ function loadCampaigns() {
       if (Array.isArray(saved)) {
         const valid = saved.filter((campaign) => campaign && typeof campaign.id === "string" && typeof campaign.name === "string" && Array.isArray(campaign.acts));
         if (valid.length) {
-          if (!valid.some((campaign) => campaign.id === defaultCampaignId)) valid.unshift(createInitialCampaign());
+          if (!localStorage.getItem(cloudOwnerStorageKey) && !valid.some((campaign) => campaign.id === defaultCampaignId)) valid.unshift(createInitialCampaign());
           valid.forEach((campaign) => {
             campaign.acts = campaign.acts.map((act, index) => ({
               id: typeof act.id === "string" ? act.id : `act-${index + 1}`,
@@ -184,16 +187,25 @@ function getCampaign(id) {
 function readActiveCampaignId() {
   try {
     const saved = localStorage.getItem(activeCampaignStorageKey);
-    return campaigns.some((campaign) => campaign.id === saved) ? saved : campaigns[0].id;
+    return activeCampaigns().some((campaign) => campaign.id === saved) ? saved : activeCampaigns()[0]?.id || "";
   } catch {
-    return campaigns[0].id;
+    return activeCampaigns()[0]?.id || "";
   }
 }
 
 let activeCampaignId = readActiveCampaignId();
 
 function getActiveCampaign() {
-  return getCampaign(activeCampaignId) || campaigns[0];
+  return activeCampaigns().find((campaign) => campaign.id === activeCampaignId) || activeCampaigns()[0];
+}
+
+function activeCampaigns() {
+  return campaigns.filter((campaign) => !campaign.isArchived);
+}
+
+function visibleAssets() {
+  const activeIds = new Set(activeCampaigns().map((campaign) => campaign.id));
+  return assetRecords.filter((asset) => activeIds.has(asset.campaignId));
 }
 
 function getActCount(campaign) {
@@ -337,7 +349,8 @@ function campaignRows() {
     owner_id: currentUser.id,
     name: campaign.name,
     summary: campaign.summary || "",
-    act_count: getActCount(campaign)
+    act_count: getActCount(campaign),
+    is_archived: Boolean(campaign.isArchived)
   }));
 }
 
@@ -413,6 +426,14 @@ async function syncCloudChanges() {
     await upsertChangedRows("campaigns", campaignRows(), syncedRecords.campaigns);
     await upsertChangedRows("campaign_acts", actRows(), syncedRecords.acts);
     await upsertChangedRows("campaign_assets", assetRows(), syncedRecords.assets);
+    if (aboutText !== syncedAboutText) {
+      const savedAbout = aboutText;
+      const { error } = await supabaseClient.from("account_settings").upsert(
+        { id: currentUser.id, about_text: savedAbout }, { onConflict: "id" }
+      );
+      if (error) throw error;
+      syncedAboutText = savedAbout;
+    }
 
     const currentAssetIds = new Set(assetRecords.map((asset) => asset.id));
     const deletedIds = [...syncedRecords.assets.keys()].filter((id) => !currentAssetIds.has(id));
@@ -585,6 +606,7 @@ function setCampaignsFromCloud(campaignRowsFromCloud, actsFromCloud, assetsFromC
       id: row.id,
       name: row.name,
       summary: row.summary || "",
+      isArchived: row.is_archived === true,
       actCount: Math.max(1, Math.min(20, Number(row.act_count) || 1)),
       acts
     };
@@ -606,7 +628,7 @@ function setCampaignsFromCloud(campaignRowsFromCloud, actsFromCloud, assetsFromC
   })).filter((asset) => campaignIds.has(asset.campaignId));
   campaigns.splice(0, campaigns.length, ...loadedCampaigns);
   assetRecords.splice(0, assetRecords.length, ...loadedAssets);
-  if (!campaigns.some((campaign) => campaign.id === activeCampaignId)) activeCampaignId = campaigns[0].id;
+  if (!activeCampaigns().some((campaign) => campaign.id === activeCampaignId)) activeCampaignId = activeCampaigns()[0]?.id || "";
   selectedGroup = defaultGroup;
 }
 
@@ -621,11 +643,15 @@ async function connectUserToCloud(user) {
     userControls.hidden = true;
     showAuthMessage("Loading your private campaign data…");
     try {
-      const [cloudCampaigns, cloudActs, cloudAssets] = await Promise.all([
+      const [cloudCampaigns, cloudActs, cloudAssets, settings] = await Promise.all([
         fetchAllRows("campaigns"),
         fetchAllRows("campaign_acts"),
-        fetchAllRows("campaign_assets")
+        fetchAllRows("campaign_assets"),
+        fetchAllRows("account_settings")
       ]);
+      aboutText = settings[0]?.about_text ?? defaultAboutText;
+      syncedAboutText = aboutText;
+      document.querySelector("#about-text").textContent = aboutText;
       const pendingImport = localStorage.getItem(pendingImportStorageKey(user.id)) === "true";
       if (pendingImport) {
         await importBrowserData(user.id);
@@ -751,6 +777,26 @@ document.querySelector("#sign-out").addEventListener("click", async () => {
 });
 
 document.querySelector("#download-local-backup").addEventListener("click", downloadLocalBackup);
+const aboutForm = document.querySelector("#about-form");
+const aboutEditor = document.querySelector("#about-editor");
+document.querySelector("#edit-about").addEventListener("click", () => {
+  aboutEditor.value = aboutText;
+  aboutForm.hidden = false;
+  document.querySelector("#edit-about").hidden = true;
+  aboutEditor.focus();
+});
+document.querySelector("#cancel-about").addEventListener("click", () => {
+  aboutForm.hidden = true;
+  document.querySelector("#edit-about").hidden = false;
+});
+aboutForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  aboutText = aboutEditor.value.trim();
+  document.querySelector("#about-text").textContent = aboutText;
+  aboutForm.hidden = true;
+  document.querySelector("#edit-about").hidden = false;
+  scheduleCloudSave();
+});
 initializeAuthentication().catch((error) => {
   console.error("Authentication initialization failed:", error);
   showAuthMessage(`Authentication could not be initialized: ${error.message || "Unknown error"}`, true);
@@ -760,7 +806,7 @@ function tabDefinitions() {
   const campaign = getActiveCampaign();
   return [
     { key: "campaign", label: "CAMPAIGN" },
-    ...campaign.acts.slice(0, getActCount(campaign)).map((act, index) => ({ key: `act-${index}`, label: `ACT ${String(index + 1).padStart(2, "0")}` })),
+    ...(campaign ? campaign.acts.slice(0, getActCount(campaign)).map((act, index) => ({ key: `act-${index}`, label: `ACT ${String(index + 1).padStart(2, "0")}` })) : []),
     { key: "builder", label: "CAMPAIGN BUILDER" },
     { key: "assets", label: "ASSETS" }
   ];
@@ -786,6 +832,10 @@ function drawTabs() {
 function openPage(key) {
   currentTabKey = key;
   drawTabs();
+  if (!getActiveCampaign() && key !== "builder") {
+    panel.innerHTML = `<div class="act-content"><p>No active campaigns. Create or restore one in Campaign Builder.</p></div>`;
+    return;
+  }
   if (key === "campaign") drawCampaignPage();
   else if (key === "builder") drawCampaignBuilder();
   else if (key === "assets") drawAssetLibrary();
@@ -861,6 +911,10 @@ function renderAssetCards(container, assets, emptyMessage) {
 
 function drawCampaignPage() {
   const campaign = getActiveCampaign();
+  if (!campaign) {
+    panel.innerHTML = `<div class="act-content"><p>No active campaigns. Create or restore one in Campaign Builder.</p></div>`;
+    return;
+  }
   const groups = groupNamesForCampaign(campaign.id);
   if (!groups.includes(selectedGroup)) selectedGroup = defaultGroup;
   const campaignAssets = assetsForCampaign(campaign.id).filter((asset) => asset.group === selectedGroup);
@@ -868,7 +922,7 @@ function drawCampaignPage() {
   panel.innerHTML = `
     <div class="act-content campaign-content">
       <div class="campaign-toolbar">
-        <label for="active-campaign">CURRENT CAMPAIGN<select id="active-campaign">${campaigns.map((item) => `<option value="${escapeHtml(item.id)}"${item.id === campaign.id ? " selected" : ""}>${escapeHtml(item.name)}</option>`).join("")}</select></label>
+        <label for="active-campaign">CURRENT CAMPAIGN<select id="active-campaign">${activeCampaigns().map((item) => `<option value="${escapeHtml(item.id)}"${item.id === campaign.id ? " selected" : ""}>${escapeHtml(item.name)}</option>`).join("")}</select></label>
         <label for="campaign-group">ASSET GROUP<select id="campaign-group">${groups.map((group) => `<option${group === selectedGroup ? " selected" : ""}>${escapeHtml(group)}</option>`).join("")}</select></label>
       </div>
       <section class="campaign-intro">
@@ -973,8 +1027,9 @@ function drawCampaignBuilder() {
         <div class="asset-form-footer"><button class="primary-button" id="save-campaign" type="submit">Create campaign</button><span id="campaign-form-message" role="status">${campaignStorageError ? "Browser cache unavailable; sync status appears above." : "Campaign changes sync to Supabase automatically."}</span></div>
       </form>
       <section class="campaign-list" aria-labelledby="campaign-list-title">
-        <div class="asset-library-heading"><div><p class="section-kicker">YOUR PROJECTS</p><h3 id="campaign-list-title">Campaigns</h3></div><span class="asset-count">${campaigns.length} ${campaigns.length === 1 ? "CAMPAIGN" : "CAMPAIGNS"}</span></div>
+        <div class="asset-library-heading"><div><p class="section-kicker">YOUR PROJECTS</p><h3 id="campaign-list-title">Campaigns</h3></div><span class="asset-count" id="active-campaign-count">${activeCampaigns().length} ACTIVE</span></div>
         <div id="campaign-list" class="campaign-list-items"></div>
+        <details class="archived-campaigns"><summary>Removed campaigns (restore)</summary><div id="archived-campaign-list" class="campaign-list-items"></div></details>
       </section>
     </div>`;
   const list = panel.querySelector("#campaign-list");
@@ -985,8 +1040,14 @@ function drawCampaignBuilder() {
   list.addEventListener("click", (event) => {
     const editButton = event.target.closest("[data-edit-campaign]");
     const openButton = event.target.closest("[data-open-campaign]");
+    const removeButton = event.target.closest("[data-remove-campaign]");
     if (editButton) beginCampaignEdit(editButton.dataset.editCampaign);
     else if (openButton) setActiveCampaign(openButton.dataset.openCampaign);
+    else if (removeButton) archiveCampaign(removeButton.dataset.removeCampaign);
+  });
+  panel.querySelector("#archived-campaign-list").addEventListener("click", (event) => {
+    const restoreButton = event.target.closest("[data-restore-campaign]");
+    if (restoreButton) restoreCampaign(restoreButton.dataset.restoreCampaign);
   });
   panel.querySelector("#cancel-campaign-edit").addEventListener("click", () => resetCampaignForm("Edit cancelled."));
   panel.querySelector("#campaign-form").addEventListener("submit", (event) => {
@@ -1029,7 +1090,9 @@ function drawCampaignBuilder() {
           thread: ""
         }))
       };
+      const hadActiveCampaign = Boolean(getActiveCampaign());
       campaigns.push(campaign);
+      if (!hadActiveCampaign) activeCampaignId = campaign.id;
     }
     const saved = persistCampaigns();
     resetCampaignForm(saved
@@ -1047,10 +1110,38 @@ function drawCampaignBuilder() {
 function drawCampaignBuilderList() {
   const list = panel.querySelector("#campaign-list");
   if (!list) return;
-  list.innerHTML = campaigns.map((campaign) => `<article class="campaign-list-card">
+  panel.querySelector("#active-campaign-count").textContent = `${activeCampaigns().length} ACTIVE`;
+  list.innerHTML = activeCampaigns().map((campaign) => `<article class="campaign-list-card">
     <div><h4>${escapeHtml(campaign.name)}</h4><p>${getActCount(campaign)} ${getActCount(campaign) === 1 ? "act" : "acts"} · ${escapeHtml(campaign.summary)}</p></div>
-    <div class="campaign-list-actions"><button class="text-button" type="button" data-edit-campaign="${escapeHtml(campaign.id)}">Edit</button><button class="text-button" type="button" data-open-campaign="${escapeHtml(campaign.id)}">${campaign.id === activeCampaignId ? "Current campaign" : "Open campaign"}</button></div>
-  </article>`).join("");
+    <div class="campaign-list-actions"><button class="text-button" type="button" data-edit-campaign="${escapeHtml(campaign.id)}">Edit</button><button class="text-button" type="button" data-open-campaign="${escapeHtml(campaign.id)}">${campaign.id === activeCampaignId ? "Current campaign" : "Open campaign"}</button><button class="text-button" type="button" data-remove-campaign="${escapeHtml(campaign.id)}">Delete</button></div>
+  </article>`).join("") || `<p>No active campaigns.</p>`;
+  const archived = campaigns.filter((campaign) => campaign.isArchived);
+  panel.querySelector("#archived-campaign-list").innerHTML = archived.map((campaign) => `<article class="campaign-list-card"><div><h4>${escapeHtml(campaign.name)}</h4></div><button class="text-button" type="button" data-restore-campaign="${escapeHtml(campaign.id)}">Restore</button></article>`).join("") || `<p>No removed campaigns.</p>`;
+}
+
+function archiveCampaign(id) {
+  const campaign = getCampaign(id);
+  if (!campaign || campaign.isArchived) return;
+  if (!window.confirm(`Remove "${campaign.name}"? Its acts and assets will be kept and can be restored in Campaign Builder.`)) return;
+  campaign.isArchived = true;
+  if (editingCampaignId === id) resetCampaignForm("Campaign removed; its acts and assets are preserved.");
+  if (activeCampaignId === id) activeCampaignId = activeCampaigns()[0]?.id || "";
+  persistCampaigns();
+  drawTabs();
+  updateOverview();
+  drawCampaignBuilderList();
+}
+
+function restoreCampaign(id) {
+  const campaign = getCampaign(id);
+  if (!campaign || !campaign.isArchived) return;
+  const hadActiveCampaign = Boolean(getActiveCampaign());
+  campaign.isArchived = false;
+  if (!hadActiveCampaign) activeCampaignId = campaign.id;
+  persistCampaigns();
+  drawTabs();
+  updateOverview();
+  drawCampaignBuilderList();
 }
 
 function beginCampaignEdit(id) {
@@ -1106,7 +1197,7 @@ function renderCampaignActTitleFields(captureCurrent = true) {
 }
 
 function setActiveCampaign(id) {
-  if (!campaigns.some((campaign) => campaign.id === id)) return;
+  if (!activeCampaigns().some((campaign) => campaign.id === id)) return;
   activeCampaignId = id;
   selectedGroup = defaultGroup;
   currentTabKey = "campaign";
@@ -1139,19 +1230,20 @@ function updateEncounterSuggestions(campaignId, select, selectedAct = "", select
 }
 
 function drawAssetLibrary() {
+  const availableAssets = visibleAssets();
   panel.setAttribute("aria-labelledby", "tab-assets");
   panel.innerHTML = `
     <div class="act-content assets-content">
       <div class="act-heading">
         <div><p class="section-kicker">CAMPAIGN LIBRARY</p><h2>Assets</h2><p>Add story material, then filter it by campaign, group, act, encounter, or type.</p></div>
-        <span class="act-index">${assetRecords.length} ${assetRecords.length === 1 ? "ASSET" : "ASSETS"}</span>
+        <span class="act-index">${availableAssets.length} ${availableAssets.length === 1 ? "ASSET" : "ASSETS"}</span>
       </div>
       <form class="asset-form" id="asset-form">
         <div class="asset-form-heading"><div><p class="section-kicker">ADD TO THE LIBRARY</p><h3 id="asset-form-title">New asset</h3></div><button class="text-button" id="cancel-asset-edit" type="button" hidden>Cancel edit</button></div>
         <div class="asset-fields">
           <label for="asset-name">Name<input id="asset-name" name="name" required maxlength="120" placeholder="e.g. Stormrider's Grace"></label>
           <label for="asset-type">Type<select id="asset-type" name="type" required><option value="">Choose a type</option>${assetTypes.map((type) => `<option>${type}</option>`).join("")}</select></label>
-          <label for="asset-campaign">Campaign<select id="asset-campaign" name="campaignId" required>${campaigns.map((campaign) => `<option value="${escapeHtml(campaign.id)}"${campaign.id === activeCampaignId ? " selected" : ""}>${escapeHtml(campaign.name)}</option>`).join("")}</select></label>
+          <label for="asset-campaign">Campaign<select id="asset-campaign" name="campaignId" required>${activeCampaigns().map((campaign) => `<option value="${escapeHtml(campaign.id)}"${campaign.id === activeCampaignId ? " selected" : ""}>${escapeHtml(campaign.name)}</option>`).join("")}</select></label>
           <label for="asset-group">Group<input id="asset-group" name="group" required maxlength="80" value="${defaultGroup}" list="asset-group-options"><datalist id="asset-group-options"></datalist></label>
           <label for="asset-act">Act<select id="asset-act" name="actIndex"></select></label>
           <label for="asset-encounter">Related encounter<select id="asset-encounter" name="encounter"><option value="">No related encounter</option></select></label>
@@ -1197,18 +1289,19 @@ function drawAssetLibrary() {
   groupSuggestions.innerHTML = groupNamesForCampaign(campaignSelect.value).map((group) => `<option value="${escapeHtml(group)}">`).join("");
 
   function renderAssetList() {
-    panel.querySelector(".act-index").textContent = `${assetRecords.length} ${assetRecords.length === 1 ? "ASSET" : "ASSETS"}`;
+    const availableAssets = visibleAssets();
+    panel.querySelector(".act-index").textContent = `${availableAssets.length} ${availableAssets.length === 1 ? "ASSET" : "ASSETS"}`;
     const currentCampaign = campaignFilter.value;
-    campaignFilter.innerHTML = `<option value="">All campaigns</option>${campaigns.map((campaign) => `<option value="${escapeHtml(campaign.id)}">${escapeHtml(campaign.name)}</option>`).join("")}`;
-    campaignFilter.value = campaigns.some((campaign) => campaign.id === currentCampaign) ? currentCampaign : "";
+    campaignFilter.innerHTML = `<option value="">All campaigns</option>${activeCampaigns().map((campaign) => `<option value="${escapeHtml(campaign.id)}">${escapeHtml(campaign.name)}</option>`).join("")}`;
+    campaignFilter.value = activeCampaigns().some((campaign) => campaign.id === currentCampaign) ? currentCampaign : "";
 
     const currentGroup = groupFilter.value;
-    const groups = [...new Set(assetRecords.map((asset) => asset.group).filter(Boolean))].sort();
+    const groups = [...new Set(availableAssets.map((asset) => asset.group).filter(Boolean))].sort();
     groupFilter.innerHTML = `<option value="">All groups</option>${groups.map((group) => `<option value="${escapeHtml(group)}">${escapeHtml(group)}</option>`).join("")}`;
     groupFilter.value = groups.includes(currentGroup) ? currentGroup : "";
 
     const currentAct = actFilter.value;
-    const actChoices = campaigns.flatMap((campaign) => campaign.acts.map((act, index) => ({
+    const actChoices = activeCampaigns().flatMap((campaign) => campaign.acts.map((act, index) => ({
       value: `${campaign.id}|${index}`,
       label: `${campaign.name} · Act ${index + 1}: ${act.title}${index >= getActCount(campaign) ? " (Archived)" : ""}`
     })));
@@ -1216,12 +1309,12 @@ function drawAssetLibrary() {
     actFilter.value = actChoices.some((choice) => choice.value === currentAct) ? currentAct : "";
 
     const currentEncounter = encounterFilter.value;
-    const encounters = [...new Set(assetRecords.map((asset) => asset.encounter).filter(Boolean))].sort();
+    const encounters = [...new Set(availableAssets.map((asset) => asset.encounter).filter(Boolean))].sort();
     encounterFilter.innerHTML = `<option value="">All encounters</option>${encounters.map((encounter) => `<option value="${escapeHtml(encounter)}">${escapeHtml(encounter)}</option>`).join("")}`;
     encounterFilter.value = encounters.includes(currentEncounter) ? currentEncounter : "";
 
     const query = search.value.trim().toLowerCase();
-    const matchingAssets = assetRecords.filter((asset) => {
+    const matchingAssets = availableAssets.filter((asset) => {
       const campaign = getCampaign(asset.campaignId);
       const act = campaign && Number.isInteger(asset.actIndex) ? campaign.acts[asset.actIndex] : null;
       const searchable = [asset.name, campaign?.name, asset.group, act?.title, asset.encounter, asset.text, asset.audioUrl, asset.videoUrl, asset.imageUrl].join(" ").toLowerCase();
@@ -1233,8 +1326,8 @@ function drawAssetLibrary() {
         && (!encounterFilter.value || asset.encounter === encounterFilter.value)
         && (!query || searchable.includes(query));
     });
-    panel.querySelector("#asset-count").textContent = `${matchingAssets.length} of ${assetRecords.length} shown`;
-    renderAssetCards(assetList, matchingAssets, assetRecords.length ? "No assets match these filters." : "No assets yet. Add one above to start building your campaign library.");
+    panel.querySelector("#asset-count").textContent = `${matchingAssets.length} of ${availableAssets.length} shown`;
+    renderAssetCards(assetList, matchingAssets, availableAssets.length ? "No assets match these filters." : "No assets yet. Add one above to start building your campaign library.");
   }
 
   function resetAssetForm(message) {
@@ -1364,6 +1457,11 @@ function bindAssetActions(container) {
 
 function renderCurrentPage() {
   drawTabs();
+  if (!getActiveCampaign() && currentTabKey !== "builder") {
+    panel.innerHTML = `<div class="act-content"><p>No active campaigns. Create or restore one in Campaign Builder.</p></div>`;
+    updateOverview();
+    return;
+  }
   if (currentTabKey === "campaign") drawCampaignPage();
   else if (currentTabKey === "builder") drawCampaignBuilder();
   else if (currentTabKey === "assets") drawAssetLibrary();
@@ -1375,6 +1473,6 @@ function updateOverview() {
   const label = document.querySelector("#active-campaign-label");
   const actCount = document.querySelector("#campaign-act-count");
   const campaign = getActiveCampaign();
-  if (label) label.textContent = campaign.name;
-  if (actCount) actCount.textContent = `${getActCount(campaign)} ${getActCount(campaign) === 1 ? "act" : "acts"}`;
+  if (label) label.textContent = campaign?.name || "No active campaign";
+  if (actCount) actCount.textContent = campaign ? `${getActCount(campaign)} ${getActCount(campaign) === 1 ? "act" : "acts"}` : "0 acts";
 }

@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#101a27" />
     <meta name="description" content="A private, evolving referee's guide for a Dungeons & Dragons campaign." />
-    <title>Frost Maiden Campaign Guide</title>
+    <title>Storyteller Database</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet" />
@@ -19,7 +19,7 @@
       <header class="topbar">
         <a class="brand" href="#home" aria-label="Campaign guide home">
           <span class="brand-mark" aria-hidden="true">✦</span>
-          <span>REFEREE'S LEDGER</span>
+          <span>STORYTELLER DATABASE</span>
         </a>
         <div class="topbar-meta"><span class="status-dot"></span> PRIVATE WORKSPACE</div>
         <div class="user-controls" id="user-controls" hidden>
@@ -50,8 +50,14 @@
         <section class="hero">
           <div class="hero-copy">
             <p class="eyebrow">A CAMPAIGN IN PROGRESS</p>
-            <h1>Frost Maiden<br /><em>Campaign Guide</em></h1>
-            <p class="hero-description">A living home for the story, its people, places, and turning points. Follow the thread—or jump to wherever inspiration takes you.</p>
+            <h1>Storyteller<br /><em>Database</em></h1>
+            <p class="hero-description" id="about-text"></p>
+            <button type="button" class="text-button" id="edit-about">Edit About</button>
+            <form id="about-form" hidden>
+              <label for="about-editor">About this workspace</label>
+              <textarea id="about-editor" rows="4" maxlength="4000"></textarea>
+              <div class="auth-actions"><button type="submit" class="primary-button">Save About</button><button type="button" class="text-button" id="cancel-about">Cancel</button></div>
+            </form>
           </div>
           <div class="hero-art" aria-hidden="true">
             <div class="moon"></div>
@@ -70,7 +76,7 @@
         <nav class="act-tabs" id="act-tabs" role="tablist" aria-label="Campaign navigation"></nav>
         <section class="act-panel" id="act-panel" role="tabpanel" aria-live="polite"></section>
 
-        <footer><span>REFEREE'S LEDGER</span><span>Built to grow with your campaign</span></footer>
+        <footer><span>STORYTELLER DATABASE</span><span>Built to grow with your campaign</span></footer>
       </main>
     </div>
   </body>

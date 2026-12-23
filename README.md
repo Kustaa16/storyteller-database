@@ -1,4 +1,4 @@
-# Frost Maiden Campaign Guide
+# Storyteller Database
 
 A private, evolving referee's guide for Dungeons & Dragons campaigns. The navigation begins with a Campaign overview, generates act tabs from the selected campaign, and keeps Campaign Builder immediately before the global Assets library.
 
@@ -10,6 +10,8 @@ Open `index.html` in a browser, or serve this folder with any static web server.
 
 - Campaign Builder creates campaigns with a chosen act count and brief summary.
 - Existing campaigns can be edited. Reducing the act count hides later acts without deleting their summaries or assets.
+- Deleting a campaign removes it from normal views but preserves its acts and assets; restore it from Removed campaigns in Campaign Builder.
+- The signed-in user's About text can be edited on the home page and is stored per account in Supabase.
 - Act names are editable in Campaign Builder, and selecting a campaign refreshes its act tabs and campaign-specific asset lists.
 - Campaign overview shows the selected campaign's editable brief summary and selected asset group (initially `Trial of the Frost Maiden: Main`).
 - Act tabs are generated from the active campaign; each has an editable summary and only the assets assigned to that campaign and act.
@@ -20,6 +22,7 @@ Open `index.html` in a browser, or serve this folder with any static web server.
 - Campaigns, act summaries, encounter statuses, and assets sync to Supabase after sign-in. A local browser cache is kept for resilience; another device loads the cloud data when signed in.
 - `supabase-config.js` contains the Supabase project URL and publishable key. The key is designed for browser use; never put a `secret` or `service_role` key in this file.
 - The initial schema and owner-only Row Level Security policies are in `supabase/migrations/20261222000000_initial_campaign_schema.sql`. Apply this migration in the Supabase SQL Editor first. Anonymous access is denied; signed-in users can access only campaigns they own.
+- Apply `supabase/migrations/20261223000000_campaign_archive_and_account_settings.sql` after the initial schema and before deploying the campaign archive and About features. It adds account-scoped settings protected by Row Level Security.
 - In Supabase **Authentication → URL Configuration**, set the Site URL and add the exact origin used to open this app to the Redirect URLs list. Account confirmation links return to that origin.
 - On the first sign-in, if the cloud database has no campaigns, the app imports this browser's saved campaigns and assets. If cloud campaigns already exist, cloud data takes precedence; older browser data is preserved locally and can be downloaded from the app.
 - Cloud edits sync automatically, but live updates between simultaneously open browser sessions are not enabled yet; reload the other session to fetch the latest data.
