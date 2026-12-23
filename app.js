@@ -76,6 +76,7 @@ let campaignStorageError = false;
 let assetStorageError = false;
 let editingAssetId = null;
 let editingCampaignId = null;
+let campaignActTitleDrafts = new Map();
 let currentTabKey = "campaign";
 let selectedGroup = defaultGroup;
 let currentUser = null;
@@ -802,7 +803,7 @@ function assetsForCampaign(campaignId) {
   return assetRecords.filter((asset) => asset.campaignId === campaignId);
 }
 
-function assetCard(asset) {
+function assetCard(asset, linkedAssets = []) {
   const campaign = getCampaign(asset.campaignId);
   const act = campaign && Number.isInteger(asset.actIndex) ? campaign.acts[asset.actIndex] : null;
   const imageUrl = safeHttpUrl(asset.imageUrl);
@@ -821,6 +822,14 @@ function assetCard(asset) {
   const statusControl = asset.type === "Encounter"
     ? `<label class="asset-status"><span class="visually-hidden">Status for ${escapeHtml(asset.name)}</span><select data-asset-status="${escapeHtml(asset.id)}">${statusOptions.map((option) => `<option${option === asset.status ? " selected" : ""}>${option}</option>`).join("")}</select></label>`
     : "";
+  const encounterAssets = asset.type === "Encounter"
+    ? `<details class="encounter-assets">
+        <summary>${linkedAssets.length} associated ${linkedAssets.length === 1 ? "asset" : "assets"}</summary>
+        ${linkedAssets.length
+          ? `<ul>${linkedAssets.map((linkedAsset) => `<li><span class="encounter-asset-type">${escapeHtml(linkedAsset.type)}</span><strong>${escapeHtml(linkedAsset.name)}</strong>${linkedAsset.text ? `<p>${escapeHtml(linkedAsset.text).replace(/\n/g, "<br>")}</p>` : ""}</li>`).join("")}</ul>`
+          : `<p class="encounter-assets-empty">Assign assets to this encounter in the Assets tab to see them here.</p>`}
+      </details>`
+    : "";
   return `<article class="asset-card">
     <div class="asset-card-top"><span class="asset-type">${escapeHtml(asset.type)}</span><div class="asset-card-controls">${statusControl}<div class="asset-actions"><button type="button" data-edit-asset="${escapeHtml(asset.id)}">Edit</button><button type="button" data-delete-asset="${escapeHtml(asset.id)}">Delete</button></div></div></div>
     <h3>${escapeHtml(asset.name)}</h3>
@@ -828,6 +837,7 @@ function assetCard(asset) {
     ${asset.text ? `<p class="asset-description">${escapeHtml(asset.text).replace(/\n/g, "<br>")}</p>` : ""}
     ${imageUrl ? `<a class="asset-image-link" href="${escapeHtml(imageUrl)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(asset.name)}" loading="lazy"></a>` : ""}
     ${mediaLinks ? `<div class="asset-media-links">${mediaLinks}</div>` : ""}
+    ${encounterAssets}
   </article>`;
 }
 
@@ -835,7 +845,16 @@ function renderAssetCards(container, assets, emptyMessage) {
   if (!assets.length) {
     container.innerHTML = `<p class="asset-empty">${escapeHtml(emptyMessage)}</p>`;
   } else {
-    container.innerHTML = assets.map(assetCard).join("");
+    container.innerHTML = assets.map((asset) => {
+      const linkedAssets = asset.type === "Encounter"
+        ? assetRecords.filter((candidate) => candidate.id !== asset.id
+          && candidate.campaignId === asset.campaignId
+          && candidate.actIndex === asset.actIndex
+          && candidate.type !== "Encounter"
+          && candidate.encounter?.trim().toLowerCase() === asset.name.trim().toLowerCase())
+        : [];
+      return assetCard(asset, linkedAssets);
+    }).join("");
     bindAssetActions(container);
   }
 }
@@ -939,6 +958,10 @@ function drawCampaignBuilder() {
           <label for="new-campaign-act-count">Number of acts<input id="new-campaign-act-count" type="number" min="1" max="20" value="3" required></label>
           <label class="asset-field-wide" for="new-campaign-summary">Brief summary<textarea id="new-campaign-summary" rows="4" required placeholder="What is this campaign about?"></textarea></label>
         </div>
+        <fieldset class="act-title-fields asset-field-wide">
+          <legend>Act names</legend>
+          <div class="act-title-grid" id="act-title-fields"></div>
+        </fieldset>
         <p class="field-help">Reducing the act count hides later acts but keeps their summaries and assets. Increase the count later to restore them.</p>
         <div class="asset-form-footer"><button class="primary-button" id="save-campaign" type="submit">Create campaign</button><span id="campaign-form-message" role="status">${campaignStorageError ? "Browser cache unavailable; sync status appears above." : "Campaign changes sync to Supabase automatically."}</span></div>
       </form>
@@ -948,6 +971,9 @@ function drawCampaignBuilder() {
       </section>
     </div>`;
   const list = panel.querySelector("#campaign-list");
+  renderCampaignActTitleFields(false);
+  panel.querySelector("#new-campaign-act-count").addEventListener("input", renderCampaignActTitleFields);
+  panel.querySelector("#new-campaign-act-count").addEventListener("change", renderCampaignActTitleFields);
   drawCampaignBuilderList();
   list.addEventListener("click", (event) => {
     const editButton = event.target.closest("[data-edit-campaign]");
@@ -979,6 +1005,10 @@ function drawCampaignBuilder() {
       campaign.name = name;
       campaign.summary = summary;
       campaign.actCount = actCount;
+      for (let index = 0; index < actCount; index += 1) {
+        const titleInput = panel.querySelector(`[data-act-title="${index}"]`);
+        if (titleInput) campaign.acts[index].title = titleInput.value.trim();
+      }
     } else {
       campaign = {
         id: createId(),
@@ -987,7 +1017,7 @@ function drawCampaignBuilder() {
         actCount,
         acts: Array.from({ length: actCount }, (_, index) => ({
           id: createId(),
-          title: `Act ${index + 1}`,
+          title: panel.querySelector(`[data-act-title="${index}"]`).value.trim(),
           summary: "",
           thread: ""
         }))
@@ -1020,9 +1050,11 @@ function beginCampaignEdit(id) {
   const campaign = getCampaign(id);
   if (!campaign) return;
   editingCampaignId = id;
+  campaignActTitleDrafts.clear();
   panel.querySelector("#new-campaign-name").value = campaign.name;
   panel.querySelector("#new-campaign-act-count").value = getActCount(campaign);
   panel.querySelector("#new-campaign-summary").value = campaign.summary;
+  renderCampaignActTitleFields(false);
   panel.querySelector("#campaign-form-title").textContent = "Edit campaign";
   panel.querySelector("#save-campaign").textContent = "Save changes";
   panel.querySelector("#cancel-campaign-edit").hidden = false;
@@ -1039,7 +1071,31 @@ function resetCampaignForm(message) {
   panel.querySelector("#save-campaign").textContent = "Create campaign";
   panel.querySelector("#cancel-campaign-edit").hidden = true;
   editingCampaignId = null;
+  campaignActTitleDrafts.clear();
+  renderCampaignActTitleFields(false);
   if (message) panel.querySelector("#campaign-form-message").textContent = message;
+}
+
+function renderCampaignActTitleFields(captureCurrent = true) {
+  const container = panel.querySelector("#act-title-fields");
+  const countInput = panel.querySelector("#new-campaign-act-count");
+  if (!container || !countInput) return;
+  if (captureCurrent) {
+    container.querySelectorAll("[data-act-title]").forEach((input) => {
+      campaignActTitleDrafts.set(Number(input.dataset.actTitle), input.value);
+    });
+  }
+  const count = Number(countInput.value);
+  if (!Number.isInteger(count) || count < 1 || count > 20) {
+    container.innerHTML = "";
+    return;
+  }
+  const campaign = editingCampaignId ? getCampaign(editingCampaignId) : null;
+  container.innerHTML = Array.from({ length: count }, (_, index) => {
+    const savedTitle = campaign?.acts[index]?.title;
+    const title = campaignActTitleDrafts.get(index) ?? savedTitle ?? `Act ${index + 1}`;
+    return `<label for="act-title-${index}">Act ${index + 1}<input id="act-title-${index}" data-act-title="${index}" maxlength="120" required value="${escapeHtml(title)}"></label>`;
+  }).join("");
 }
 
 function setActiveCampaign(id) {
@@ -1052,6 +1108,9 @@ function setActiveCampaign(id) {
   } catch {
     campaignStorageError = true;
   }
+  drawTabs();
+  drawCampaignPage();
+  updateOverview();
 }
 
 function updateAssetActOptions(select, campaignId, selectedAct = "") {

@@ -10,8 +10,10 @@ Open `index.html` in a browser, or serve this folder with any static web server.
 
 - Campaign Builder creates campaigns with a chosen act count and brief summary.
 - Existing campaigns can be edited. Reducing the act count hides later acts without deleting their summaries or assets.
+- Act names are editable in Campaign Builder, and selecting a campaign refreshes its act tabs and campaign-specific asset lists.
 - Campaign overview shows the selected campaign's editable brief summary and selected asset group (initially `Trial of the Frost Maiden: Main`).
-- Act tabs are generated from the active campaign; each has an editable summary and the assets assigned to that act.
+- Act tabs are generated from the active campaign; each has an editable summary and only the assets assigned to that campaign and act.
+- Encounter assets include an expandable list of linked assets assigned to the same campaign and act. Link an asset using its Related encounter field.
 - The initial campaign's encounters are stored as `Encounter` assets and appear under their respective acts.
 - Assets include campaign, group, act, related encounter, notes, audio/video links, and image URL, with search and filters for type, campaign, group, act, and encounter.
 - Campaigns, act summaries, encounter statuses, and assets sync to Supabase after sign-in. A local browser cache is kept for resilience; another device loads the cloud data when signed in.
