@@ -913,6 +913,8 @@ function drawActPage(actIndex) {
     return;
   }
   const actAssets = assetsForCampaign(campaign.id).filter((asset) => asset.actIndex === actIndex);
+  const encounterAssets = actAssets.filter((asset) => asset.type === "Encounter");
+  const actLevelAssets = actAssets.filter((asset) => asset.type !== "Encounter" && !asset.encounter.trim());
   panel.setAttribute("aria-labelledby", `tab-act-${actIndex}`);
   panel.innerHTML = `
     <div class="act-content">
@@ -929,9 +931,13 @@ function drawActPage(actIndex) {
         </div>
       </div>
       ${act.thread ? `<aside class="next-step"><strong>A THREAD TO PICK UP</strong><p>${escapeHtml(act.thread)}</p></aside>` : ""}
-      <section class="act-assets" aria-labelledby="act-assets-title">
-        <div class="asset-library-heading"><div><p class="section-kicker">ACT MATERIAL</p><h3 id="act-assets-title">Assets for ${escapeHtml(act.title)}</h3></div></div>
-        <div id="act-asset-list" class="asset-list"></div>
+      <section class="act-assets" aria-labelledby="act-encounters-title">
+        <div class="asset-library-heading"><div><p class="section-kicker">ACT MATERIAL</p><h3 id="act-encounters-title">Encounters</h3></div><span class="asset-count">${encounterAssets.length} ${encounterAssets.length === 1 ? "ENCOUNTER" : "ENCOUNTERS"}</span></div>
+        <div id="act-encounter-list" class="asset-list"></div>
+      </section>
+      <section class="act-assets act-level-assets" aria-labelledby="act-level-assets-title">
+        <div class="asset-library-heading"><div><p class="section-kicker">ACT MATERIAL</p><h3 id="act-level-assets-title">Act-level assets</h3></div><span class="asset-count">${actLevelAssets.length} ${actLevelAssets.length === 1 ? "ASSET" : "ASSETS"}</span></div>
+        <div id="act-level-asset-list" class="asset-list"></div>
       </section>
     </div>`;
   const summaryEditor = panel.querySelector("#act-summary");
@@ -943,7 +949,8 @@ function drawActPage(actIndex) {
     const saved = persistCampaigns();
     summarySaveState.textContent = saved ? "Changes queued for Supabase sync" : "Browser cache unavailable; cloud sync status appears above.";
   });
-  renderAssetCards(panel.querySelector("#act-asset-list"), actAssets, "No assets are assigned to this act yet. Add assets and choose this act in the Assets tab.");
+  renderAssetCards(panel.querySelector("#act-encounter-list"), encounterAssets, "No encounters are assigned to this act yet.");
+  renderAssetCards(panel.querySelector("#act-level-asset-list"), actLevelAssets, "No act-level assets yet. Add an asset, choose this campaign and act, and leave Related encounter empty.");
 }
 
 function drawCampaignBuilder() {
@@ -1119,9 +1126,16 @@ function updateAssetActOptions(select, campaignId, selectedAct = "") {
   select.value = String(selectedAct);
 }
 
-function updateEncounterSuggestions(campaignId, list) {
-  const encounters = assetRecords.filter((asset) => asset.campaignId === campaignId && asset.type === "Encounter");
-  list.innerHTML = encounters.map((asset) => `<option value="${escapeHtml(asset.name)}">`).join("");
+function updateEncounterSuggestions(campaignId, select, selectedAct = "", selectedEncounter = "") {
+  const encounters = assetRecords.filter((asset) => asset.campaignId === campaignId
+    && asset.type === "Encounter"
+    && (selectedAct === "" || asset.actIndex === Number(selectedAct)));
+  const options = [`<option value="">No related encounter</option>`, ...encounters.map((asset) => `<option value="${escapeHtml(asset.name)}">${escapeHtml(asset.name)}</option>`)];
+  if (selectedEncounter && !encounters.some((asset) => asset.name === selectedEncounter)) {
+    options.push(`<option value="${escapeHtml(selectedEncounter)}">Existing link (outside this act): ${escapeHtml(selectedEncounter)}</option>`);
+  }
+  select.innerHTML = options.join("");
+  select.value = selectedEncounter;
 }
 
 function drawAssetLibrary() {
@@ -1140,7 +1154,7 @@ function drawAssetLibrary() {
           <label for="asset-campaign">Campaign<select id="asset-campaign" name="campaignId" required>${campaigns.map((campaign) => `<option value="${escapeHtml(campaign.id)}"${campaign.id === activeCampaignId ? " selected" : ""}>${escapeHtml(campaign.name)}</option>`).join("")}</select></label>
           <label for="asset-group">Group<input id="asset-group" name="group" required maxlength="80" value="${defaultGroup}" list="asset-group-options"><datalist id="asset-group-options"></datalist></label>
           <label for="asset-act">Act<select id="asset-act" name="actIndex"></select></label>
-          <label for="asset-encounter">Related encounter<input id="asset-encounter" name="encounter" maxlength="160" placeholder="Optional" list="asset-encounter-options"><datalist id="asset-encounter-options"></datalist></label>
+          <label for="asset-encounter">Related encounter<select id="asset-encounter" name="encounter"><option value="">No related encounter</option></select></label>
           <label class="asset-field-wide" for="asset-text">Description / notes<textarea id="asset-text" name="text" rows="4" placeholder="Add the details you want to keep with this asset."></textarea></label>
           <label for="asset-audio">Audio link<input id="asset-audio" name="audioUrl" type="url" placeholder="https://..."></label>
           <label for="asset-video">Video link<input id="asset-video" name="videoUrl" type="url" placeholder="https://..."></label>
@@ -1176,10 +1190,10 @@ function drawAssetLibrary() {
   const actFilter = panel.querySelector("#filter-act");
   const encounterFilter = panel.querySelector("#filter-encounter");
   const search = panel.querySelector("#asset-search");
-  const encounterSuggestions = panel.querySelector("#asset-encounter-options");
+  const encounterSelect = form.querySelector("#asset-encounter");
   const groupSuggestions = panel.querySelector("#asset-group-options");
   updateAssetActOptions(actSelect, campaignSelect.value);
-  updateEncounterSuggestions(campaignSelect.value, encounterSuggestions);
+  updateEncounterSuggestions(campaignSelect.value, encounterSelect, actSelect.value);
   groupSuggestions.innerHTML = groupNamesForCampaign(campaignSelect.value).map((group) => `<option value="${escapeHtml(group)}">`).join("");
 
   function renderAssetList() {
@@ -1229,7 +1243,7 @@ function drawAssetLibrary() {
     form.querySelector("#asset-group").value = defaultGroup;
     form.querySelector("#asset-type").value = "";
     updateAssetActOptions(actSelect, campaignSelect.value);
-    updateEncounterSuggestions(campaignSelect.value, encounterSuggestions);
+    updateEncounterSuggestions(campaignSelect.value, encounterSelect, actSelect.value);
     editingAssetId = null;
     panel.querySelector("#asset-form-title").textContent = "New asset";
     panel.querySelector("#save-asset").textContent = "Save asset";
@@ -1239,9 +1253,12 @@ function drawAssetLibrary() {
 
   campaignSelect.addEventListener("change", () => {
     updateAssetActOptions(actSelect, campaignSelect.value);
-    updateEncounterSuggestions(campaignSelect.value, encounterSuggestions);
+    updateEncounterSuggestions(campaignSelect.value, encounterSelect, actSelect.value);
     groupSuggestions.innerHTML = groupNamesForCampaign(campaignSelect.value).map((group) => `<option value="${escapeHtml(group)}">`).join("");
     form.querySelector("#asset-group").value = defaultGroup;
+  });
+  actSelect.addEventListener("change", () => {
+    updateEncounterSuggestions(campaignSelect.value, encounterSelect, actSelect.value);
   });
 
   form.addEventListener("submit", (event) => {
@@ -1304,7 +1321,7 @@ function beginAssetEdit(id) {
   form.querySelector("#asset-campaign").value = asset.campaignId;
   const actSelect = form.querySelector("#asset-act");
   updateAssetActOptions(actSelect, asset.campaignId, Number.isInteger(asset.actIndex) ? asset.actIndex : "");
-  updateEncounterSuggestions(asset.campaignId, form.querySelector("#asset-encounter-options"));
+  updateEncounterSuggestions(asset.campaignId, form.querySelector("#asset-encounter"), actSelect.value, asset.encounter || "");
   form.querySelector("#asset-group").value = asset.group || defaultGroup;
   form.querySelector("#asset-encounter").value = asset.encounter || "";
   form.querySelector("#asset-text").value = asset.text || "";
