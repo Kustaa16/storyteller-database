@@ -15,7 +15,7 @@ Open `index.html` in a browser, or serve this folder with any static web server.
 - Act names are editable in Campaign Builder, and selecting a campaign refreshes its act tabs and campaign-specific asset lists.
 - Campaign overview shows the selected campaign's editable brief summary and selected asset group (initially `Trial of the Frost Maiden: Main`).
 - Act tabs are generated from the active campaign; each has an editable summary and only the assets assigned to that campaign and act.
-- Encounter choices in the asset editor are filtered by the selected campaign and act. Encounter assets include an expandable list of linked assets assigned to the same campaign and act.
+- Encounter choices in the asset editor are filtered by the selected campaign and act. Encounter assets include an expandable list of linked assets assigned to the same campaign and act; select a linked asset's name to open its library entry.
 - Each act page separates encounters from act-level assets. Leave Related encounter empty to place an asset in the Act-level assets section; choosing an encounter links it to that encounter instead.
 - Use the up/down buttons on an act page to arrange encounters, act-level assets, and the assets inside an encounter. Each campaign and act has its own order; new associations appear at the end until arranged.
 - The initial campaign's encounters are stored as `Encounter` assets and appear under their respective acts.

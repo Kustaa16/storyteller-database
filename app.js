@@ -926,13 +926,13 @@ function assetCard(asset, linkedAssets = [], order = null) {
     ? `<details class="encounter-assets">
         <summary>${linkedAssets.length} associated ${linkedAssets.length === 1 ? "asset" : "assets"}</summary>
         ${linkedAssets.length
-          ? `<ul>${linkedAssets.map((linkedAsset, index) => `<li><span class="encounter-asset-type">${escapeHtml(linkedAsset.type)}</span><strong>${escapeHtml(linkedAsset.name)}</strong>${order ? orderButtons(linkedAsset, asset.id, index, linkedAssets.length) : ""}${linkedAsset.text ? `<p>${escapeHtml(linkedAsset.text).replace(/\n/g, "<br>")}</p>` : ""}</li>`).join("")}</ul>`
+          ? `<ul>${linkedAssets.map((linkedAsset, index) => `<li><span class="encounter-asset-type">${escapeHtml(linkedAsset.type)}</span><button type="button" class="associated-asset-link" data-view-asset="${escapeHtml(linkedAsset.id)}" aria-label="View ${escapeHtml(linkedAsset.name)} in Assets">${escapeHtml(linkedAsset.name)}</button>${order ? orderButtons(linkedAsset, asset.id, index, linkedAssets.length) : ""}${linkedAsset.text ? `<p>${escapeHtml(linkedAsset.text).replace(/\n/g, "<br>")}</p>` : ""}</li>`).join("")}</ul>`
           : `<p class="encounter-assets-empty">Assign assets to this encounter in the Assets tab to see them here.</p>`}
       </details>`
     : "";
   return `<article class="asset-card" data-asset-card="${escapeHtml(asset.id)}">
     <div class="asset-card-top"><span class="asset-type">${escapeHtml(asset.type)}</span><div class="asset-card-controls">${order ? orderButtons(asset, order.scope, order.index, order.length) : ""}${statusControl}<div class="asset-actions"><button type="button" data-edit-asset="${escapeHtml(asset.id)}">Edit</button><button type="button" data-delete-asset="${escapeHtml(asset.id)}">Delete</button></div></div></div>
-    <h3>${escapeHtml(asset.name)}</h3>
+    <h3 tabindex="-1">${escapeHtml(asset.name)}</h3>
     <p class="asset-location">${escapeHtml(location)}</p>
     ${asset.text ? `<p class="asset-description">${escapeHtml(asset.text).replace(/\n/g, "<br>")}</p>` : ""}
     ${imageUrl ? `<a class="asset-image-link" href="${escapeHtml(imageUrl)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(asset.name)}" loading="lazy"></a>` : ""}
@@ -1334,6 +1334,7 @@ function updateEncounterSuggestions(campaignId, select, selectedAct = "", select
 }
 
 function drawAssetLibrary() {
+  editingAssetId = null;
   const availableAssets = visibleAssets();
   panel.setAttribute("aria-labelledby", "tab-assets");
   panel.innerHTML = `
@@ -1556,6 +1557,26 @@ function drawAssetLibrary() {
   renderAssetList();
 }
 
+function viewAsset(id) {
+  if (!assetRecords.some((asset) => asset.id === id)) {
+    setSyncStatus("Couldn't find that asset in the library. Reload and try again.", "error");
+    return;
+  }
+  if (currentTabKey !== "assets") openPage("assets");
+  let card = [...panel.querySelectorAll("#asset-list > [data-asset-card]")].find((item) => item.dataset.assetCard === id);
+  if (!card) {
+    panel.querySelectorAll(".asset-filters select, .asset-filters input").forEach((input) => { input.value = ""; });
+    panel.querySelector("#filter-type").dispatchEvent(new Event("change"));
+    card = [...panel.querySelectorAll("#asset-list > [data-asset-card]")].find((item) => item.dataset.assetCard === id);
+  }
+  if (!card) {
+    setSyncStatus("Couldn't find that asset in the library. Reload and try again.", "error");
+    return;
+  }
+  card.querySelector("h3").focus({ preventScroll: true });
+  card.scrollIntoView({ block: "start" });
+}
+
 function beginAssetEdit(id) {
   const asset = assetRecords.find((record) => record.id === id);
   if (!asset) return;
@@ -1582,6 +1603,12 @@ function beginAssetEdit(id) {
 
 function bindAssetActions(container, orderContext = null) {
   container.addEventListener("click", (event) => {
+    const viewButton = event.target.closest("[data-view-asset]");
+    if (viewButton) {
+      event.stopImmediatePropagation();
+      viewAsset(viewButton.dataset.viewAsset);
+      return;
+    }
     const orderButton = event.target.closest("[data-order-asset]");
     if (orderButton && orderContext) {
       const { campaignId, actIndex, scope, assets } = orderContext;
