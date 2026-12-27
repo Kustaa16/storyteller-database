@@ -16,6 +16,7 @@ insert into public.campaigns (id, owner_id, name, is_archived) values
 insert into public.campaign_assets (id, campaign_id, act_position, name, asset_type, encounter, description) values
  ('cccccccc-cccc-4ccc-8ccc-cccccccccccc','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',1,'Map','Map','Battle','Details');
 \ir ../supabase/migrations/20261223010000_shared_assets.sql
+\ir ../supabase/migrations/20261227000000_asset_assignment_order.sql
 do $$
 begin
  if not exists (select from public.shared_assets where id='cccccccc-cccc-4ccc-8ccc-cccccccccccc' and description='Details' and owner_id='11111111-1111-4111-8111-111111111111') then raise exception 'asset not preserved'; end if;
@@ -26,6 +27,9 @@ select set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111'
 do $$
 begin
  if (select count(*) from public.shared_assets) <> 1 then raise exception 'owner cannot read asset'; end if;
+ if not exists (select from public.asset_assignments where asset_id='cccccccc-cccc-4ccc-8ccc-cccccccccccc' and sort_order is null) then raise exception 'migration changed existing assignment order'; end if;
+ update public.asset_assignments set sort_order = 4 where asset_id='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+ if not exists (select from public.asset_assignments where asset_id='cccccccc-cccc-4ccc-8ccc-cccccccccccc' and sort_order = 4) then raise exception 'owner cannot save assignment order'; end if;
  begin
    insert into public.asset_assignments (asset_id,campaign_id) values ('cccccccc-cccc-4ccc-8ccc-cccccccccccc','bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb');
    raise exception 'cross-owner assignment succeeded';

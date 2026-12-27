@@ -388,7 +388,8 @@ function assignmentRows() {
     asset_id: asset.id,
     campaign_id: assignment.campaignId,
     act_position: Number.isInteger(assignment.actIndex) ? assignment.actIndex + 1 : null,
-    encounter: assignment.encounter || ""
+    encounter: assignment.encounter || "",
+    sort_order: Number.isInteger(assignment.sortOrder) ? assignment.sortOrder : null
   })));
 }
 
@@ -640,7 +641,8 @@ function setCampaignsFromCloud(campaignRowsFromCloud, actsFromCloud, assetsFromC
     assignments: assignmentsFromCloud.filter((assignment) => assignment.asset_id === row.id).map((assignment) => ({
       id: assignment.id, campaignId: assignment.campaign_id,
       actIndex: Number.isInteger(assignment.act_position) ? assignment.act_position - 1 : null,
-      encounter: assignment.encounter || ""
+      encounter: assignment.encounter || "",
+      sortOrder: Number.isInteger(assignment.sort_order) ? assignment.sort_order : null
     })),
     group: row.asset_group,
     name: row.name,
@@ -881,7 +883,26 @@ function assetsForCampaign(campaignId) {
   return assetRecords.filter((asset) => asset.assignments.some((assignment) => assignment.campaignId === campaignId));
 }
 
-function assetCard(asset, linkedAssets = []) {
+function matchingOrderAssignments(asset, campaignId, actIndex, encounter) {
+  return asset.assignments.filter((assignment) => assignment.campaignId === campaignId
+    && assignment.actIndex === actIndex
+    && (encounter === null || assignment.encounter.trim().toLowerCase() === encounter.trim().toLowerCase()));
+}
+
+function orderedAssets(assets, campaignId, actIndex, encounter) {
+  const rank = (asset) => Math.min(Infinity, ...matchingOrderAssignments(asset, campaignId, actIndex, encounter)
+    .map((assignment) => Number.isInteger(assignment.sortOrder) ? assignment.sortOrder : Infinity));
+  return [...assets].sort((left, right) => rank(left) - rank(right));
+}
+
+function orderButtons(asset, scope, index, length) {
+  return `<span class="asset-order-controls">
+    <button type="button" data-order-asset="${escapeHtml(asset.id)}" data-order-scope="${escapeHtml(scope)}" data-order-direction="-1" aria-label="Move ${escapeHtml(asset.name)} up"${index === 0 ? " disabled" : ""}>↑</button>
+    <button type="button" data-order-asset="${escapeHtml(asset.id)}" data-order-scope="${escapeHtml(scope)}" data-order-direction="1" aria-label="Move ${escapeHtml(asset.name)} down"${index === length - 1 ? " disabled" : ""}>↓</button>
+  </span>`;
+}
+
+function assetCard(asset, linkedAssets = [], order = null) {
   const imageUrl = safeHttpUrl(asset.imageUrl);
   const audioUrl = safeHttpUrl(asset.audioUrl);
   const videoUrl = safeHttpUrl(asset.videoUrl);
@@ -905,12 +926,12 @@ function assetCard(asset, linkedAssets = []) {
     ? `<details class="encounter-assets">
         <summary>${linkedAssets.length} associated ${linkedAssets.length === 1 ? "asset" : "assets"}</summary>
         ${linkedAssets.length
-          ? `<ul>${linkedAssets.map((linkedAsset) => `<li><span class="encounter-asset-type">${escapeHtml(linkedAsset.type)}</span><strong>${escapeHtml(linkedAsset.name)}</strong>${linkedAsset.text ? `<p>${escapeHtml(linkedAsset.text).replace(/\n/g, "<br>")}</p>` : ""}</li>`).join("")}</ul>`
+          ? `<ul>${linkedAssets.map((linkedAsset, index) => `<li><span class="encounter-asset-type">${escapeHtml(linkedAsset.type)}</span><strong>${escapeHtml(linkedAsset.name)}</strong>${order ? orderButtons(linkedAsset, asset.id, index, linkedAssets.length) : ""}${linkedAsset.text ? `<p>${escapeHtml(linkedAsset.text).replace(/\n/g, "<br>")}</p>` : ""}</li>`).join("")}</ul>`
           : `<p class="encounter-assets-empty">Assign assets to this encounter in the Assets tab to see them here.</p>`}
       </details>`
     : "";
-  return `<article class="asset-card">
-    <div class="asset-card-top"><span class="asset-type">${escapeHtml(asset.type)}</span><div class="asset-card-controls">${statusControl}<div class="asset-actions"><button type="button" data-edit-asset="${escapeHtml(asset.id)}">Edit</button><button type="button" data-delete-asset="${escapeHtml(asset.id)}">Delete</button></div></div></div>
+  return `<article class="asset-card" data-asset-card="${escapeHtml(asset.id)}">
+    <div class="asset-card-top"><span class="asset-type">${escapeHtml(asset.type)}</span><div class="asset-card-controls">${order ? orderButtons(asset, order.scope, order.index, order.length) : ""}${statusControl}<div class="asset-actions"><button type="button" data-edit-asset="${escapeHtml(asset.id)}">Edit</button><button type="button" data-delete-asset="${escapeHtml(asset.id)}">Delete</button></div></div></div>
     <h3>${escapeHtml(asset.name)}</h3>
     <p class="asset-location">${escapeHtml(location)}</p>
     ${asset.text ? `<p class="asset-description">${escapeHtml(asset.text).replace(/\n/g, "<br>")}</p>` : ""}
@@ -920,12 +941,13 @@ function assetCard(asset, linkedAssets = []) {
   </article>`;
 }
 
-function renderAssetCards(container, assets, emptyMessage, contextCampaignId = "", contextActIndex = null) {
+function renderAssetCards(container, assets, emptyMessage, contextCampaignId = "", contextActIndex = null, orderScope = "") {
   if (!assets.length) {
     container.innerHTML = `<p class="asset-empty">${escapeHtml(emptyMessage)}</p>`;
   } else {
-    container.innerHTML = assets.map((asset) => {
-      const linkedAssets = asset.type === "Encounter"
+    const displayedAssets = orderScope ? orderedAssets(assets, contextCampaignId, contextActIndex, orderScope === "encounters" ? null : "") : assets;
+    container.innerHTML = displayedAssets.map((asset, index) => {
+      let linkedAssets = asset.type === "Encounter"
         ? assetRecords.filter((candidate) => candidate.id !== asset.id
           && candidate.type !== "Encounter"
           && candidate.assignments.some((link) => asset.assignments.some((encounterLink) =>
@@ -936,9 +958,10 @@ function renderAssetCards(container, assets, emptyMessage, contextCampaignId = "
             && !getCampaign(link.campaignId)?.isArchived
             && link.encounter.trim().toLowerCase() === asset.name.trim().toLowerCase())))
         : [];
-      return assetCard(asset, linkedAssets);
+      if (orderScope) linkedAssets = orderedAssets(linkedAssets, contextCampaignId, contextActIndex, asset.name);
+      return assetCard(asset, linkedAssets, orderScope ? { scope: orderScope, index, length: displayedAssets.length } : null);
     }).join("");
-    bindAssetActions(container);
+    bindAssetActions(container, orderScope ? { campaignId: contextCampaignId, actIndex: contextActIndex, assets: displayedAssets, scope: orderScope } : null);
   }
 }
 
@@ -1018,6 +1041,7 @@ function drawActPage(actIndex) {
         </div>
       </div>
       ${act.thread ? `<aside class="next-step"><strong>A THREAD TO PICK UP</strong><p>${escapeHtml(act.thread)}</p></aside>` : ""}
+      <p class="field-help">Use the up and down buttons to arrange each list for this act. Open an encounter to arrange its assets.</p>
       <section class="act-assets" aria-labelledby="act-encounters-title">
         <div class="asset-library-heading"><div><p class="section-kicker">ACT MATERIAL</p><h3 id="act-encounters-title">Encounters</h3></div><span class="asset-count">${encounterAssets.length} ${encounterAssets.length === 1 ? "ENCOUNTER" : "ENCOUNTERS"}</span></div>
         <div id="act-encounter-list" class="asset-list"></div>
@@ -1036,8 +1060,8 @@ function drawActPage(actIndex) {
     const saved = persistCampaigns();
     summarySaveState.textContent = saved ? "Changes queued for Supabase sync" : "Browser cache unavailable; cloud sync status appears above.";
   });
-  renderAssetCards(panel.querySelector("#act-encounter-list"), encounterAssets, "No encounters are assigned to this act yet.", campaign.id, actIndex);
-  renderAssetCards(panel.querySelector("#act-level-asset-list"), actLevelAssets, "No act-level assets yet. Add an asset, choose this campaign and act, and leave Related encounter empty.", campaign.id, actIndex);
+  renderAssetCards(panel.querySelector("#act-encounter-list"), encounterAssets, "No encounters are assigned to this act yet.", campaign.id, actIndex, "encounters");
+  renderAssetCards(panel.querySelector("#act-level-asset-list"), actLevelAssets, "No act-level assets yet. Add an asset, choose this campaign and act, and leave Related encounter empty.", campaign.id, actIndex, "act-level");
 }
 
 function drawCampaignBuilder() {
@@ -1469,12 +1493,19 @@ function drawAssetLibrary() {
     }
     const existing = assetRecords.find((asset) => asset.id === editingAssetId);
     const archivedAssignments = (existing?.assignments || []).filter((assignment) => !activeCampaigns().some((campaign) => campaign.id === assignment.campaignId));
-    const assignments = [...archivedAssignments, ...Array.from(assignmentList.children, (row) => ({
-      id: row.dataset.id,
-      campaignId: row.querySelector(".assignment-campaign").value,
-      actIndex: row.querySelector(".assignment-act").value === "" ? null : Number(row.querySelector(".assignment-act").value),
-      encounter: row.querySelector(".assignment-encounter").value
-    }))];
+    const assignments = [...archivedAssignments, ...Array.from(assignmentList.children, (row) => {
+      const assignment = {
+        id: row.dataset.id,
+        campaignId: row.querySelector(".assignment-campaign").value,
+        actIndex: row.querySelector(".assignment-act").value === "" ? null : Number(row.querySelector(".assignment-act").value),
+        encounter: row.querySelector(".assignment-encounter").value
+      };
+      const previous = existing?.assignments.find((item) => item.id === assignment.id);
+      if (previous && previous.campaignId === assignment.campaignId && previous.actIndex === assignment.actIndex && previous.encounter === assignment.encounter) {
+        assignment.sortOrder = previous.sortOrder;
+      }
+      return assignment;
+    })];
     const keys = assignments.map((assignment) => JSON.stringify([assignment.campaignId, assignment.actIndex, assignment.encounter]));
     if (new Set(keys).size !== keys.length) {
       formMessage.textContent = "Remove duplicate associations before saving.";
@@ -1549,8 +1580,38 @@ function beginAssetEdit(id) {
   form.querySelector("#asset-name").focus();
 }
 
-function bindAssetActions(container) {
+function bindAssetActions(container, orderContext = null) {
   container.addEventListener("click", (event) => {
+    const orderButton = event.target.closest("[data-order-asset]");
+    if (orderButton && orderContext) {
+      const { campaignId, actIndex, scope, assets } = orderContext;
+      const requestedScope = orderButton.dataset.orderScope;
+      const encounter = requestedScope === scope ? (scope === "encounters" ? null : "") : assetRecords.find((asset) => asset.id === requestedScope)?.name;
+      if (encounter === undefined) return;
+      const candidates = requestedScope === scope ? assets : assetRecords.filter((asset) => asset.id !== requestedScope
+        && asset.type !== "Encounter" && matchingOrderAssignments(asset, campaignId, actIndex, encounter).length);
+      const ordered = orderedAssets(candidates, campaignId, actIndex, encounter);
+      const from = ordered.findIndex((asset) => asset.id === orderButton.dataset.orderAsset);
+      const to = from + Number(orderButton.dataset.orderDirection);
+      if (from < 0 || to < 0 || to >= ordered.length) return;
+      [ordered[from], ordered[to]] = [ordered[to], ordered[from]];
+      ordered.forEach((asset, index) => {
+        matchingOrderAssignments(asset, campaignId, actIndex, encounter).forEach((assignment) => { assignment.sortOrder = index; });
+      });
+      const openCards = [...panel.querySelectorAll(".asset-card")].filter((card) => card.querySelector("details")?.open).map((card) => card.dataset.assetCard);
+      const movedId = orderButton.dataset.orderAsset;
+      const direction = orderButton.dataset.orderDirection;
+      if (!persistAssets()) window.alert("Couldn't save this order in the current browser; check the cloud sync status.");
+      drawActPage(actIndex);
+      panel.querySelectorAll(".asset-card").forEach((card) => {
+        if (openCards.includes(card.dataset.assetCard)) card.querySelector("details").open = true;
+      });
+      const buttons = [...panel.querySelectorAll("[data-order-asset]")].filter((button) =>
+        button.dataset.orderAsset === movedId && button.dataset.orderScope === requestedScope);
+      (buttons.find((button) => button.dataset.orderDirection === direction && !button.disabled)
+        || buttons.find((button) => !button.disabled))?.focus();
+      return;
+    }
     const editButton = event.target.closest("[data-edit-asset]");
     const deleteButton = event.target.closest("[data-delete-asset]");
     if (editButton) {

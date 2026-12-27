@@ -159,6 +159,11 @@ h1 em { color: var(--ice); font-weight: 600; }
 .asset-status select:focus-visible, .asset-actions button:focus-visible, .primary-button:focus-visible, .text-button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 .asset-type { display: inline-block; padding: 5px 8px; border-radius: 4px; background: rgba(211,169,99,.12); color: var(--gold); font-size: 9px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
 .asset-actions { display: flex; gap: 6px; }
+.asset-order-controls { display: inline-flex; gap: 4px; }
+.asset-order-controls button { min-width: 28px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 5px; background: transparent; color: var(--ice); cursor: pointer; }
+.asset-order-controls button:disabled { opacity: .35; cursor: default; }
+.asset-order-controls button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.encounter-assets li .asset-order-controls { justify-self: end; }
 .asset-card h3 { margin: 0 0 6px; font-family: "Playfair Display", Georgia, serif; font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
 .asset-location { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
 .asset-location span { color: var(--gold); }
@@ -167,7 +172,7 @@ h1 em { color: var(--ice); font-weight: 600; }
 .encounter-assets summary { color: var(--ice); cursor: pointer; font-size: 11px; font-weight: 600; }
 .encounter-assets summary:hover { color: var(--gold); }
 .encounter-assets ul { display: grid; gap: 10px; margin: 10px 0 0; padding: 0; list-style: none; }
-.encounter-assets li { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 5px 8px; padding: 9px 10px; border-radius: 5px; background: rgba(16,26,39,.58); }
+.encounter-assets li { display: grid; grid-template-columns: auto 1fr auto; align-items: baseline; gap: 5px 8px; padding: 9px 10px; border-radius: 5px; background: rgba(16,26,39,.58); }
 .encounter-asset-type { color: var(--gold); font-size: 8px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
 .encounter-assets li strong { color: var(--ink); font-size: 11px; }
 .encounter-assets li p, .encounter-assets-empty { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 10px; line-height: 1.5; }
