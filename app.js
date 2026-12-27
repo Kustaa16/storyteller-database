@@ -81,6 +81,8 @@ const deletingCampaignIds = new Set();
 let campaignActTitleDrafts = new Map();
 let currentTabKey = "campaign";
 let selectedGroup = defaultGroup;
+let selectedMapId = "";
+let mapEncounterFilter = "";
 let currentUser = null;
 let cloudReady = false;
 let cloudLoadPromise = null;
@@ -836,6 +838,7 @@ function tabDefinitions() {
   const campaign = getActiveCampaign();
   return [
     { key: "campaign", label: "CAMPAIGN" },
+    { key: "maps", label: "MAP VIEWER" },
     ...(campaign ? campaign.acts.slice(0, getActCount(campaign)).map((act, index) => ({ key: `act-${index}`, label: `ACT ${String(index + 1).padStart(2, "0")}` })) : []),
     { key: "builder", label: "CAMPAIGN BUILDER" },
     { key: "assets", label: "ASSETS" }
@@ -867,6 +870,7 @@ function openPage(key) {
     return;
   }
   if (key === "campaign") drawCampaignPage();
+  else if (key === "maps") drawMapViewer();
   else if (key === "builder") drawCampaignBuilder();
   else if (key === "assets") drawAssetLibrary();
   else drawActPage(Number(key.slice(4)));
@@ -881,6 +885,212 @@ function groupNamesForCampaign(campaignId) {
 
 function assetsForCampaign(campaignId) {
   return assetRecords.filter((asset) => asset.assignments.some((assignment) => assignment.campaignId === campaignId));
+}
+
+function drawMapViewer() {
+  const campaign = getActiveCampaign();
+  if (!campaign) return;
+  const maps = assetsForCampaign(campaign.id).filter((asset) => asset.type === "Map");
+  const encounters = [...new Set(maps.flatMap((map) => map.assignments
+    .filter((assignment) => assignment.campaignId === campaign.id)
+    .map((assignment) => assignment.encounter).filter(Boolean)))].sort();
+  if (!encounters.includes(mapEncounterFilter)) mapEncounterFilter = "";
+  const selectedMap = maps.find((map) => map.id === selectedMapId);
+  if (!selectedMap) selectedMapId = "";
+  panel.setAttribute("aria-labelledby", "tab-maps");
+  panel.innerHTML = `
+    <div class="act-content map-viewer">
+      <div class="act-heading"><div><p class="section-kicker">CAMPAIGN MATERIAL</p><h2>Map Viewer</h2><p>Maps use the image URL and campaign associations set in Assets. Pins are separate for each campaign.</p></div></div>
+      <div class="campaign-toolbar">
+        <label for="map-campaign">CAMPAIGN<select id="map-campaign">${activeCampaigns().map((item) => `<option value="${escapeHtml(item.id)}"${item.id === campaign.id ? " selected" : ""}>${escapeHtml(item.name)}</option>`).join("")}</select></label>
+        <label for="map-encounter-filter">ENCOUNTER<select id="map-encounter-filter"><option value="">All encounters</option>${encounters.map((name) => `<option value="${escapeHtml(name)}"${name === mapEncounterFilter ? " selected" : ""}>${escapeHtml(name)}</option>`).join("")}</select></label>
+      </div>
+      <div id="map-content"></div>
+    </div>`;
+  panel.querySelector("#map-campaign").addEventListener("change", (event) => {
+    activeCampaignId = event.target.value;
+    selectedMapId = "";
+    mapEncounterFilter = "";
+    try { localStorage.setItem(activeCampaignStorageKey, activeCampaignId); }
+    catch { campaignStorageError = true; }
+    drawTabs();
+    updateOverview();
+    drawMapViewer();
+  });
+  panel.querySelector("#map-encounter-filter").addEventListener("change", (event) => {
+    mapEncounterFilter = event.target.value;
+    selectedMapId = "";
+    drawMapViewer();
+  });
+  const content = panel.querySelector("#map-content");
+  if (selectedMap) {
+    drawMapDetail(content, campaign, selectedMap);
+    return;
+  }
+  const filtered = maps.filter((map) => !mapEncounterFilter || map.assignments.some((assignment) =>
+    assignment.campaignId === campaign.id && assignment.encounter === mapEncounterFilter));
+  content.innerHTML = filtered.length ? `<div class="map-list">${filtered.map((map) => {
+    const locations = map.assignments.filter((assignment) => assignment.campaignId === campaign.id).map((assignment) => {
+      const act = Number.isInteger(assignment.actIndex) ? campaign.acts[assignment.actIndex] : null;
+      return [act ? `Act ${assignment.actIndex + 1}: ${act.title}` : "Campaign-wide", assignment.encounter].filter(Boolean).join(" · ");
+    });
+    return `<article class="map-list-item"><button type="button" class="associated-asset-link map-open" data-open-map="${escapeHtml(map.id)}">${escapeHtml(map.name)}</button><p>${escapeHtml(locations.join(" | "))}</p></article>`;
+  }).join("")}</div>` : `<p class="asset-empty">${maps.length ? "No maps are associated with this encounter." : "No maps are assigned to this campaign. Add a Map asset and its image URL in Assets."}</p>`;
+  content.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-open-map]");
+    if (!button) return;
+    selectedMapId = button.dataset.openMap;
+    drawMapViewer();
+    panel.querySelector("#map-title")?.focus();
+  });
+}
+
+async function fetchMapPins(campaignId, mapId) {
+  const pins = [];
+  for (let offset = 0; ; offset += 500) {
+    const { data, error } = await supabaseClient.from("map_pins").select("*")
+      .eq("campaign_id", campaignId).eq("map_asset_id", mapId)
+      .order("created_at", { ascending: true }).order("id", { ascending: true }).range(offset, offset + 499);
+    if (error) throw error;
+    pins.push(...data);
+    if (data.length < 500) return pins;
+  }
+}
+
+function drawMapDetail(container, campaign, map) {
+  const url = safeHttpUrl(map.imageUrl);
+  container.innerHTML = `<button type="button" class="text-button" id="map-back">← Back to maps</button>
+    <h3 id="map-title" tabindex="-1">${escapeHtml(map.name)}</h3>
+    ${url ? `<p class="field-help">Select a point on the map, then choose an asset and save the pin. Select a pin to edit it.</p>
+      <div class="map-image-wrap"><img class="map-image" src="${escapeHtml(url)}" alt="${escapeHtml(map.name)}" draggable="false"><div id="map-markers"></div></div>
+      <p class="map-image-error" hidden>Could not load this image. Check that the asset has a direct, publicly accessible image URL.</p>
+      <div class="map-editor"><form id="map-pin-form">
+        <h4 id="pin-form-title">Add a pin</h4>
+        <label>Linked asset<select id="pin-asset" required><option value="">Choose an asset</option>${assetRecords.filter((asset) => asset.id !== map.id).map((asset) => `<option value="${escapeHtml(asset.id)}">${escapeHtml(asset.name)} (${escapeHtml(asset.type)})</option>`).join("")}</select></label>
+        <div class="map-coordinates"><label>Horizontal position (%)<input id="pin-x" type="number" min="0" max="100" step="any" required></label><label>Vertical position (%)<input id="pin-y" type="number" min="0" max="100" step="any" required></label></div>
+        <div class="map-actions"><button class="primary-button" type="submit" id="pin-save" disabled>Save pin</button><button type="button" class="text-button" id="pin-cancel" hidden>Cancel edit</button></div>
+        <p id="pin-status" role="status">Loading pins…</p>
+      </form><section><h4>Map pins</h4><div id="map-pin-list"></div></section></div>`
+      : `<p class="asset-empty">This map needs an image URL. Edit its Map asset to add a direct image link.</p>`}`;
+  container.querySelector("#map-back").addEventListener("click", () => {
+    selectedMapId = "";
+    drawMapViewer();
+  });
+  if (!url) return;
+
+  const form = container.querySelector("#map-pin-form");
+  const image = container.querySelector(".map-image");
+  const status = container.querySelector("#pin-status");
+  const save = container.querySelector("#pin-save");
+  const xInput = container.querySelector("#pin-x");
+  const yInput = container.querySelector("#pin-y");
+  const targetInput = container.querySelector("#pin-asset");
+  let pins = [];
+  let editingPinId = "";
+  let busy = false;
+  image.addEventListener("error", () => { container.querySelector(".map-image-error").hidden = false; });
+  image.addEventListener("click", (event) => {
+    if (busy) return;
+    const rect = image.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    xInput.value = String(Math.round(Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)) * 10000) / 100);
+    yInput.value = String(Math.round(Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)) * 10000) / 100);
+    status.textContent = "Location selected. Choose an asset and save the pin.";
+  });
+  function resetForm() {
+    form.reset();
+    editingPinId = "";
+    container.querySelector("#pin-form-title").textContent = "Add a pin";
+    container.querySelector("#pin-cancel").hidden = true;
+  }
+  function renderPins() {
+    const markers = container.querySelector("#map-markers");
+    const list = container.querySelector("#map-pin-list");
+    markers.innerHTML = pins.map((pin, index) => {
+      const target = assetRecords.find((asset) => asset.id === pin.target_asset_id);
+      return `<button type="button" class="map-marker" style="left:${Number(pin.x) * 100}%;top:${Number(pin.y) * 100}%" data-edit-pin="${escapeHtml(pin.id)}" aria-label="Edit pin ${index + 1}: ${escapeHtml(target?.name || "Asset unavailable")}">${index + 1}</button>`;
+    }).join("");
+    list.innerHTML = pins.length ? `<ol class="map-pin-list">${pins.map((pin, index) => {
+      const target = assetRecords.find((asset) => asset.id === pin.target_asset_id);
+      return `<li><span>${index + 1}. ${escapeHtml(target?.name || "Asset unavailable")}${target ? ` (${escapeHtml(target.type)})` : ""}</span><div class="map-actions"><button type="button" class="text-button" data-view-pin="${escapeHtml(pin.target_asset_id)}">View asset</button><button type="button" class="text-button" data-edit-pin="${escapeHtml(pin.id)}">Edit</button><button type="button" class="text-button" data-delete-pin="${escapeHtml(pin.id)}">Delete</button></div></li>`;
+    }).join("")}</ol>` : `<p>No pins yet.</p>`;
+  }
+  async function loadPins(message = "") {
+    try {
+      const loaded = await fetchMapPins(campaign.id, map.id);
+      if (!container.isConnected) return;
+      pins = loaded;
+      renderPins();
+      status.textContent = message || "Select a location on the map or enter coordinates.";
+      save.disabled = false;
+    } catch (error) {
+      if (!container.isConnected) return;
+      console.error("Could not load map pins:", error);
+      status.textContent = `${message ? `${message} ` : ""}Couldn't load pins: ${error.message || "Please retry."}`;
+      save.disabled = true;
+    }
+  }
+  async function changePin(action, successMessage) {
+    if (busy) return;
+    busy = true;
+    container.querySelectorAll("button, select, input").forEach((element) => { element.disabled = true; });
+    status.textContent = "Saving pin changes…";
+    clearTimeout(cloudSaveTimer);
+    let succeeded = false;
+    cloudSaveQueue = cloudSaveQueue.then(async () => {
+      if (!await syncCloudChanges()) throw new Error("Pending campaign changes could not be saved.");
+      const { data, error } = await action();
+      if (error) throw error;
+      if (!data || data.length !== 1) throw new Error("The pin may have been removed elsewhere. Reload and retry.");
+      succeeded = true;
+    }).catch((error) => {
+      console.error("Could not save map pin:", error);
+      if (container.isConnected) status.textContent = `Couldn't save pin: ${error.message || "Please retry."}`;
+    });
+    await cloudSaveQueue;
+    if (!container.isConnected) return;
+    container.querySelectorAll("button, select, input").forEach((element) => { element.disabled = false; });
+    busy = false;
+    if (succeeded) {
+      resetForm();
+      await loadPins(successMessage);
+    }
+  }
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (!form.reportValidity()) return;
+    const pin = { id: editingPinId || createId(), campaign_id: campaign.id, map_asset_id: map.id,
+      target_asset_id: targetInput.value, x: Number(xInput.value) / 100, y: Number(yInput.value) / 100 };
+    void changePin(() => editingPinId
+      ? supabaseClient.from("map_pins").update({ target_asset_id: pin.target_asset_id, x: pin.x, y: pin.y })
+        .eq("id", pin.id).eq("campaign_id", campaign.id).eq("map_asset_id", map.id).select("id")
+      : supabaseClient.from("map_pins").insert(pin).select("id"), "Pin saved.");
+  });
+  container.querySelector("#pin-cancel").addEventListener("click", () => resetForm());
+  container.addEventListener("click", (event) => {
+    const view = event.target.closest("[data-view-pin]");
+    if (view) { viewAsset(view.dataset.viewPin); return; }
+    const edit = event.target.closest("[data-edit-pin]");
+    if (edit) {
+      const pin = pins.find((item) => item.id === edit.dataset.editPin);
+      if (!pin) return;
+      editingPinId = pin.id;
+      targetInput.value = pin.target_asset_id;
+      xInput.value = String(Number(pin.x) * 100);
+      yInput.value = String(Number(pin.y) * 100);
+      container.querySelector("#pin-form-title").textContent = "Edit pin";
+      container.querySelector("#pin-cancel").hidden = false;
+      status.textContent = "Select a new location or change the asset, then save.";
+      targetInput.focus();
+      return;
+    }
+    const remove = event.target.closest("[data-delete-pin]");
+    if (remove && window.confirm("Delete this pin? The linked asset will remain in your library.")) {
+      void changePin(() => supabaseClient.from("map_pins").delete()
+        .eq("id", remove.dataset.deletePin).eq("campaign_id", campaign.id).eq("map_asset_id", map.id).select("id"), "Pin deleted.");
+    }
+  });
+  void loadPins();
 }
 
 function matchingOrderAssignments(asset, campaignId, actIndex, encounter) {
@@ -1671,6 +1881,7 @@ function renderCurrentPage() {
     return;
   }
   if (currentTabKey === "campaign") drawCampaignPage();
+  else if (currentTabKey === "maps") drawMapViewer();
   else if (currentTabKey === "builder") drawCampaignBuilder();
   else if (currentTabKey === "assets") drawAssetLibrary();
   else drawActPage(Number(currentTabKey.slice(4)));
