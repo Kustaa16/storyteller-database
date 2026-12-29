@@ -1112,7 +1112,7 @@ function orderButtons(asset, scope, index, length) {
   </span>`;
 }
 
-function assetCard(asset, linkedAssets = [], order = null) {
+function assetCard(asset, linkedAssets = [], order = null, showMapViewer = false) {
   const imageUrl = safeHttpUrl(asset.imageUrl);
   const audioUrl = safeHttpUrl(asset.audioUrl);
   const videoUrl = safeHttpUrl(asset.videoUrl);
@@ -1141,7 +1141,7 @@ function assetCard(asset, linkedAssets = [], order = null) {
       </details>`
     : "";
   return `<article class="asset-card" data-asset-card="${escapeHtml(asset.id)}">
-    <div class="asset-card-top"><span class="asset-type">${escapeHtml(asset.type)}</span><div class="asset-card-controls">${order ? orderButtons(asset, order.scope, order.index, order.length) : ""}${statusControl}<div class="asset-actions"><button type="button" data-edit-asset="${escapeHtml(asset.id)}">Edit</button><button type="button" data-delete-asset="${escapeHtml(asset.id)}">Delete</button></div></div></div>
+    <div class="asset-card-top"><span class="asset-type">${escapeHtml(asset.type)}</span>${showMapViewer && asset.type === "Map" ? `<button type="button" class="text-button" data-view-map="${escapeHtml(asset.id)}" aria-label="View ${escapeHtml(asset.name)} in Map Viewer">In Map Viewer</button>` : ""}<div class="asset-card-controls">${order ? orderButtons(asset, order.scope, order.index, order.length) : ""}${statusControl}<div class="asset-actions"><button type="button" data-edit-asset="${escapeHtml(asset.id)}">Edit</button><button type="button" data-delete-asset="${escapeHtml(asset.id)}">Delete</button></div></div></div>
     <h3 tabindex="-1">${escapeHtml(asset.name)}</h3>
     <p class="asset-location">${escapeHtml(location)}</p>
     ${asset.text ? `<p class="asset-description">${escapeHtml(asset.text).replace(/\n/g, "<br>")}</p>` : ""}
@@ -1169,7 +1169,7 @@ function renderAssetCards(container, assets, emptyMessage, contextCampaignId = "
             && link.encounter.trim().toLowerCase() === asset.name.trim().toLowerCase())))
         : [];
       if (orderScope) linkedAssets = orderedAssets(linkedAssets, contextCampaignId, contextActIndex, asset.name);
-      return assetCard(asset, linkedAssets, orderScope ? { scope: orderScope, index, length: displayedAssets.length } : null);
+      return assetCard(asset, linkedAssets, orderScope ? { scope: orderScope, index, length: displayedAssets.length } : null, orderScope === "act-level");
     }).join("");
     bindAssetActions(container, orderScope ? { campaignId: contextCampaignId, actIndex: contextActIndex, assets: displayedAssets, scope: orderScope } : null);
   }
@@ -1813,6 +1813,14 @@ function beginAssetEdit(id) {
 
 function bindAssetActions(container, orderContext = null) {
   container.addEventListener("click", (event) => {
+    const mapButton = event.target.closest("[data-view-map]");
+    if (mapButton) {
+      selectedMapId = mapButton.dataset.viewMap;
+      mapEncounterFilter = "";
+      openPage("maps");
+      panel.querySelector("#map-title")?.focus();
+      return;
+    }
     const viewButton = event.target.closest("[data-view-asset]");
     if (viewButton) {
       event.stopImmediatePropagation();
