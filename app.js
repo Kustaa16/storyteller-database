@@ -63,6 +63,7 @@ const statusOptions = ["Needs outline", "Draft", "Needs revision", "Ready"];
 const assetTypes = ["Encounter", "Note", "Map", "NPC", "Treasure", "Monster", "Equipment", "Spell", "Miniature", "Audio", "Video", "Other"];
 const tabs = document.querySelector("#act-tabs");
 const panel = document.querySelector("#act-panel");
+const authLoading = document.querySelector("#auth-loading");
 const authPanel = document.querySelector("#auth-panel");
 const authForm = document.querySelector("#auth-form");
 const authMessage = document.querySelector("#auth-message");
@@ -341,6 +342,11 @@ function setSyncStatus(message, state = "") {
 function showAuthMessage(message, isError = false) {
   authMessage.textContent = message;
   authMessage.dataset.state = isError ? "error" : "info";
+}
+
+function showSignIn() {
+  authLoading.hidden = true;
+  authPanel.hidden = false;
 }
 
 function hasUuid(value) {
@@ -667,7 +673,9 @@ async function connectUserToCloud(user) {
     currentUser = user;
     cloudReady = false;
     document.querySelector("#retry-connection").hidden = true;
-    authPanel.hidden = false;
+    authPanel.hidden = true;
+    authLoading.hidden = false;
+    authLoading.textContent = "Loading your private campaign data…";
     mainContent.hidden = true;
     userControls.hidden = true;
     showAuthMessage("Loading your private campaign data…");
@@ -706,6 +714,7 @@ async function connectUserToCloud(user) {
       cloudReady = true;
       document.querySelector("#signed-in-email").textContent = user.email || "Signed in";
       userControls.hidden = false;
+      authLoading.hidden = true;
       authPanel.hidden = true;
       mainContent.hidden = false;
       renderCurrentPage();
@@ -713,6 +722,7 @@ async function connectUserToCloud(user) {
       console.error("Could not load Supabase campaign data:", error);
       cloudReady = false;
       document.querySelector("#retry-connection").hidden = false;
+      showSignIn();
       showAuthMessage(`Couldn't connect to your campaign database: ${error.message || "Unknown error"}`, true);
     }
   })().finally(() => {
@@ -723,6 +733,7 @@ async function connectUserToCloud(user) {
 
 async function initializeAuthentication() {
   if (!supabaseClient) {
+    showSignIn();
     showAuthMessage("Supabase could not be initialized. Check the project URL, publishable key, and network connection.", true);
     return;
   }
@@ -748,10 +759,12 @@ async function initializeAuthentication() {
   });
   const { data, error } = await supabaseClient.auth.getSession();
   if (error) {
+    showSignIn();
     showAuthMessage(`Couldn't restore your sign-in: ${error.message}`, true);
     return;
   }
   if (data.session?.user) await connectUserToCloud(data.session.user);
+  else showSignIn();
 }
 
 authForm.addEventListener("submit", async (event) => {
@@ -831,6 +844,7 @@ aboutForm.addEventListener("submit", (event) => {
 });
 initializeAuthentication().catch((error) => {
   console.error("Authentication initialization failed:", error);
+  showSignIn();
   showAuthMessage(`Authentication could not be initialized: ${error.message || "Unknown error"}`, true);
 });
 

@@ -12,7 +12,7 @@
     <link rel="stylesheet" href="styles.css" />
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
     <script src="supabase-config.js" defer></script>
-    <script src="app.js?v=20261229-map-viewer" defer></script>
+    <script src="app.js?v=20261229-auth-loading" defer></script>
   </head>
   <body>
     <div class="shell">
@@ -30,7 +30,8 @@
         </div>
       </header>
 
-      <section class="auth-panel" id="auth-panel" aria-labelledby="auth-title">
+      <section class="auth-panel" id="auth-loading" role="status">Checking your sign-in…</section>
+      <section class="auth-panel" id="auth-panel" aria-labelledby="auth-title" hidden>
         <p class="section-kicker">PRIVATE CAMPAIGN WORKSPACE</p>
         <h1 id="auth-title">Sign in to your guide</h1>
         <p>Your campaigns are saved to your Supabase project and are only available to your account.</p>
