@@ -61,6 +61,19 @@ const legacySummaryStorageKey = "frost-maiden-guide-summaries-v1";
 const legacyStatusStorageKey = "frost-maiden-guide-status-v1";
 const statusOptions = ["Needs outline", "Draft", "Needs revision", "Ready"];
 const assetTypes = ["Encounter", "Note", "Map", "NPC", "Treasure", "Monster", "Equipment", "Spell", "Miniature", "Audio", "Video", "Other"];
+const statLineFields = [
+  ["kind", "Size, type & alignment", "e.g. Medium humanoid, neutral good"],
+  ["ac", "Armor Class", "e.g. 15 (chain shirt)"],
+  ["hp", "Hit Points", "e.g. 27 (5d8 + 5)"],
+  ["speed", "Speed", "e.g. 30 ft."],
+  ["cr", "Challenge", "e.g. 2 (450 XP)"],
+  ["saves", "Saving throws", "e.g. Wis +4"],
+  ["skills", "Skills", "e.g. Perception +4"],
+  ["senses", "Senses", "e.g. darkvision 60 ft."],
+  ["languages", "Languages", "e.g. Common, Elvish"]
+];
+const statAbilities = ["str", "dex", "con", "int", "wis", "cha"];
+const statBlockFields = [["traits", "Traits"], ["actions", "Actions"], ["reactions", "Reactions"]];
 const tabs = document.querySelector("#act-tabs");
 const panel = document.querySelector("#act-panel");
 const authLoading = document.querySelector("#auth-loading");
@@ -386,7 +399,8 @@ function assetRows() {
     status: statusOptions.includes(asset.status) ? asset.status : "Needs outline",
     audio_url: asset.audioUrl || "",
     video_url: asset.videoUrl || "",
-    image_url: asset.imageUrl || ""
+    image_url: asset.imageUrl || "",
+    stats: asset.stats || {}
   }));
 }
 
@@ -659,7 +673,8 @@ function setCampaignsFromCloud(campaignRowsFromCloud, actsFromCloud, assetsFromC
     status: row.status,
     audioUrl: row.audio_url || "",
     videoUrl: row.video_url || "",
-    imageUrl: row.image_url || ""
+    imageUrl: row.image_url || "",
+    stats: row.stats || {}
   }));
   campaigns.splice(0, campaigns.length, ...loadedCampaigns);
   assetRecords.splice(0, assetRecords.length, ...loadedAssets);
@@ -1126,6 +1141,38 @@ function orderButtons(asset, scope, index, length) {
   </span>`;
 }
 
+function statBlock(stats = {}) {
+  const lines = statLineFields.filter(([key]) => stats[key])
+    .map(([key, label]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(stats[key])}</dd></div>`).join("");
+  const abilities = statAbilities.filter((key) => stats[key]).map((key) => {
+    const modifier = Math.floor((Number(stats[key]) - 10) / 2);
+    return `<div><dt>${key.toUpperCase()}</dt><dd>${escapeHtml(String(stats[key]))} (${modifier >= 0 ? "+" : ""}${modifier})</dd></div>`;
+  }).join("");
+  const blocks = statBlockFields.filter(([key]) => stats[key])
+    .map(([key, label]) => `<h4>${label}</h4><p>${escapeHtml(stats[key]).replace(/\n/g, "<br>")}</p>`).join("");
+  if (!lines && !abilities && !blocks) return "";
+  return `<details class="stat-block"><summary>Stat block</summary>
+    ${abilities ? `<dl class="stat-abilities">${abilities}</dl>` : ""}
+    ${lines ? `<dl class="stat-lines">${lines}</dl>` : ""}
+    ${blocks}
+  </details>`;
+}
+
+function statFieldsMarkup() {
+  const lineInputs = statLineFields.map(([key, label, placeholder]) => `<label>${escapeHtml(label)}<input data-stat="${key}" maxlength="200" placeholder="${escapeHtml(placeholder)}"></label>`).join("");
+  const abilityInputs = statAbilities.map((key) => `<label>${key.toUpperCase()}<input data-stat="${key}" type="number" min="1" max="30" step="1" inputmode="numeric"></label>`).join("");
+  const blockInputs = statBlockFields.map(([key, label]) => `<label class="asset-field-wide">${label}<textarea data-stat="${key}" rows="3"></textarea></label>`).join("");
+  return `<fieldset class="asset-field-wide stat-fields" id="stat-fields" hidden disabled><legend>NPC stat block</legend>
+    <div class="stat-ability-fields">${abilityInputs}</div>
+    <div class="asset-fields">${lineInputs}${blockInputs}</div>
+  </fieldset>`;
+}
+
+function syncStatFields(form) {
+  const fields = form.querySelector("#stat-fields");
+  fields.hidden = fields.disabled = form.querySelector("#asset-type").value !== "NPC";
+}
+
 function assetCard(asset, linkedAssets = [], order = null, showMapViewer = false) {
   const imageUrl = safeHttpUrl(asset.imageUrl);
   const audioUrl = safeHttpUrl(asset.audioUrl);
@@ -1161,6 +1208,7 @@ function assetCard(asset, linkedAssets = [], order = null, showMapViewer = false
     ${asset.text ? `<p class="asset-description">${escapeHtml(asset.text).replace(/\n/g, "<br>")}</p>` : ""}
     ${imageUrl ? `<a class="asset-image-link" href="${escapeHtml(imageUrl)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(asset.name)}" loading="lazy"></a>` : ""}
     ${mediaLinks ? `<div class="asset-media-links">${mediaLinks}</div>` : ""}
+    ${asset.type === "NPC" ? statBlock(asset.stats) : ""}
     ${encounterAssets}
   </article>`;
 }
@@ -1592,6 +1640,7 @@ function drawAssetLibrary() {
           <label for="asset-audio">Audio link<input id="asset-audio" name="audioUrl" type="url" placeholder="https://..."></label>
           <label for="asset-video">Video link<input id="asset-video" name="videoUrl" type="url" placeholder="https://..."></label>
           <label class="asset-field-wide" for="asset-image">Image URL<input id="asset-image" name="imageUrl" type="url" placeholder="https://..."></label>
+          ${statFieldsMarkup()}
         </div>
         <div class="asset-form-footer"><button class="primary-button" id="save-asset" type="submit">Save asset</button><span id="asset-form-message" role="status">${assetStorageError ? "Browser cache unavailable; sync status appears above." : "Assets sync to Supabase automatically."}</span></div>
       </form>
@@ -1706,6 +1755,7 @@ function drawAssetLibrary() {
     form.reset();
     form.querySelector("#asset-group").value = defaultGroup;
     form.querySelector("#asset-type").value = "";
+    syncStatFields(form);
     assignmentList.replaceChildren();
     if (activeCampaigns().length) addAssignment();
     editingAssetId = null;
@@ -1778,8 +1828,13 @@ function drawAssetLibrary() {
       status: existing?.status || "Needs outline",
       audioUrl: linkValues["asset-audio"],
       videoUrl: linkValues["asset-video"],
-      imageUrl: linkValues["asset-image"]
+      imageUrl: linkValues["asset-image"],
+      stats: existing?.stats || {}
     };
+    if (asset.type === "NPC") {
+      asset.stats = Object.fromEntries(Array.from(form.querySelectorAll("[data-stat]"), (input) => [input.dataset.stat, input.value.trim()])
+        .filter(([, value]) => value));
+    }
     const existingIndex = assetRecords.findIndex((record) => record.id === editingAssetId);
     if (existingIndex >= 0) assetRecords[existingIndex] = asset;
     else assetRecords.push(asset);
@@ -1789,6 +1844,7 @@ function drawAssetLibrary() {
     renderAssetList();
   });
 
+  form.querySelector("#asset-type").addEventListener("change", () => syncStatFields(form));
   cancelEdit.addEventListener("click", () => resetAssetForm("Edit cancelled."));
   for (const filter of [typeFilter, campaignFilter, groupFilter, actFilter, encounterFilter]) filter.addEventListener("change", renderAssetList);
   search.addEventListener("input", renderAssetList);
@@ -1831,6 +1887,8 @@ function beginAssetEdit(id) {
   form.querySelector("#asset-audio").value = asset.audioUrl || "";
   form.querySelector("#asset-video").value = asset.videoUrl || "";
   form.querySelector("#asset-image").value = asset.imageUrl || "";
+  form.querySelectorAll("[data-stat]").forEach((input) => { input.value = asset.stats?.[input.dataset.stat] || ""; });
+  syncStatFields(form);
   panel.querySelector("#asset-form-title").textContent = "Edit asset";
   panel.querySelector("#save-asset").textContent = "Save changes";
   panel.querySelector("#cancel-asset-edit").hidden = false;

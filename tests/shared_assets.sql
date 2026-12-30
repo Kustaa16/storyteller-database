@@ -18,6 +18,7 @@ insert into public.campaign_assets (id, campaign_id, act_position, name, asset_t
 \ir ../supabase/migrations/20261223010000_shared_assets.sql
 \ir ../supabase/migrations/20261227000000_asset_assignment_order.sql
 \ir ../supabase/migrations/20261227010000_map_pins.sql
+\ir ../supabase/migrations/20261230000000_npc_stat_block.sql
 insert into public.shared_assets (id, owner_id, name, asset_type) values
  ('99999999-9999-4999-8999-999999999991','22222222-2222-4222-8222-222222222222','Other map','Map'),
  ('99999999-9999-4999-8999-999999999992','22222222-2222-4222-8222-222222222222','Other asset','Note');
