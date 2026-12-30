@@ -72,6 +72,7 @@ const statLineFields = [
   ["senses", "Senses", "e.g. darkvision 60 ft."],
   ["languages", "Languages", "e.g. Common, Elvish"]
 ];
+const statBlockTypes = ["NPC", "Monster"];
 const statAbilities = ["str", "dex", "con", "int", "wis", "cha"];
 const statBlockFields = [["traits", "Traits"], ["actions", "Actions"], ["reactions", "Reactions"]];
 const tabs = document.querySelector("#act-tabs");
@@ -1162,7 +1163,7 @@ function statFieldsMarkup() {
   const lineInputs = statLineFields.map(([key, label, placeholder]) => `<label>${escapeHtml(label)}<input data-stat="${key}" maxlength="200" placeholder="${escapeHtml(placeholder)}"></label>`).join("");
   const abilityInputs = statAbilities.map((key) => `<label>${key.toUpperCase()}<input data-stat="${key}" type="number" min="1" max="30" step="1" inputmode="numeric"></label>`).join("");
   const blockInputs = statBlockFields.map(([key, label]) => `<label class="asset-field-wide">${label}<textarea data-stat="${key}" rows="3"></textarea></label>`).join("");
-  return `<fieldset class="asset-field-wide stat-fields" id="stat-fields" hidden disabled><legend>NPC stat block</legend>
+  return `<fieldset class="asset-field-wide stat-fields" id="stat-fields" hidden disabled><legend>Stat block</legend>
     <div class="stat-ability-fields">${abilityInputs}</div>
     <div class="asset-fields">${lineInputs}${blockInputs}</div>
   </fieldset>`;
@@ -1170,7 +1171,7 @@ function statFieldsMarkup() {
 
 function syncStatFields(form) {
   const fields = form.querySelector("#stat-fields");
-  fields.hidden = fields.disabled = form.querySelector("#asset-type").value !== "NPC";
+  fields.hidden = fields.disabled = !statBlockTypes.includes(form.querySelector("#asset-type").value);
 }
 
 function assetCard(asset, linkedAssets = [], order = null, showMapViewer = false) {
@@ -1208,7 +1209,7 @@ function assetCard(asset, linkedAssets = [], order = null, showMapViewer = false
     ${asset.text ? `<p class="asset-description">${escapeHtml(asset.text).replace(/\n/g, "<br>")}</p>` : ""}
     ${imageUrl ? `<a class="asset-image-link" href="${escapeHtml(imageUrl)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(asset.name)}" loading="lazy"></a>` : ""}
     ${mediaLinks ? `<div class="asset-media-links">${mediaLinks}</div>` : ""}
-    ${asset.type === "NPC" ? statBlock(asset.stats) : ""}
+    ${statBlockTypes.includes(asset.type) ? statBlock(asset.stats) : ""}
     ${encounterAssets}
   </article>`;
 }
@@ -1831,7 +1832,7 @@ function drawAssetLibrary() {
       imageUrl: linkValues["asset-image"],
       stats: existing?.stats || {}
     };
-    if (asset.type === "NPC") {
+    if (statBlockTypes.includes(asset.type)) {
       asset.stats = Object.fromEntries(Array.from(form.querySelectorAll("[data-stat]"), (input) => [input.dataset.stat, input.value.trim()])
         .filter(([, value]) => value));
     }
