@@ -1165,12 +1165,25 @@ function assetCard(asset, linkedAssets = [], order = null, showMapViewer = false
   </article>`;
 }
 
-function renderAssetCards(container, assets, emptyMessage, contextCampaignId = "", contextActIndex = null, orderScope = "") {
+// Encounters follow act order, repeating in each assigned act; other assets come after them.
+function campaignPageEntries(assets, campaign) {
+  const encounters = assets.filter((asset) => asset.type === "Encounter");
+  const entries = [];
+  for (let actIndex = 0; actIndex < getActCount(campaign); actIndex += 1) {
+    const inAct = encounters.filter((asset) => matchingOrderAssignments(asset, campaign.id, actIndex, null).length);
+    orderedAssets(inAct, campaign.id, actIndex, null).forEach((asset) => entries.push({ asset, actIndex }));
+  }
+  const placed = new Set(entries.map((entry) => entry.asset));
+  return [...entries, ...assets.filter((asset) => !placed.has(asset)).map((asset) => ({ asset, actIndex: null }))];
+}
+
+function renderAssetCards(container, assets, emptyMessage, contextCampaignId = "", contextActIndex = null, orderScope = "", entryActIndexes = []) {
   if (!assets.length) {
     container.innerHTML = `<p class="asset-empty">${escapeHtml(emptyMessage)}</p>`;
   } else {
     const displayedAssets = orderScope ? orderedAssets(assets, contextCampaignId, contextActIndex, orderScope === "encounters" ? null : "") : assets;
     container.innerHTML = displayedAssets.map((asset, index) => {
+      const actIndex = entryActIndexes[index] ?? contextActIndex;
       let linkedAssets = asset.type === "Encounter"
         ? assetRecords.filter((candidate) => candidate.id !== asset.id
           && candidate.type !== "Encounter"
@@ -1178,11 +1191,11 @@ function renderAssetCards(container, assets, emptyMessage, contextCampaignId = "
             link.campaignId === encounterLink.campaignId
             && link.actIndex === encounterLink.actIndex
             && (!contextCampaignId || link.campaignId === contextCampaignId)
-            && (contextActIndex === null || link.actIndex === contextActIndex)
+            && (actIndex === null || link.actIndex === actIndex)
             && !getCampaign(link.campaignId)?.isArchived
             && link.encounter.trim().toLowerCase() === asset.name.trim().toLowerCase())))
         : [];
-      if (orderScope) linkedAssets = orderedAssets(linkedAssets, contextCampaignId, contextActIndex, asset.name);
+      if (orderScope || actIndex !== null) linkedAssets = orderedAssets(linkedAssets, contextCampaignId, actIndex, asset.name);
       return assetCard(asset, linkedAssets, orderScope ? { scope: orderScope, index, length: displayedAssets.length } : null, orderScope === "act-level");
     }).join("");
     bindAssetActions(container, orderScope ? { campaignId: contextCampaignId, actIndex: contextActIndex, assets: displayedAssets, scope: orderScope } : null);
@@ -1236,7 +1249,8 @@ function drawCampaignPage() {
       ? "Changes queued for Supabase sync"
       : "Browser cache unavailable; cloud sync status appears above.";
   });
-  renderAssetCards(panel.querySelector("#campaign-asset-list"), campaignAssets, "No assets in this group yet. Add assets from the Assets tab.", campaign.id);
+  const entries = campaignPageEntries(campaignAssets, campaign);
+  renderAssetCards(panel.querySelector("#campaign-asset-list"), entries.map((entry) => entry.asset), "No assets in this group yet. Add assets from the Assets tab.", campaign.id, null, "", entries.map((entry) => entry.actIndex));
 }
 
 function drawActPage(actIndex) {
@@ -1891,6 +1905,10 @@ function bindAssetActions(container, orderContext = null) {
     const asset = assetRecords.find((record) => record.id === statusSelect.dataset.assetStatus);
     if (!asset) return;
     asset.status = statusSelect.value;
+    // The same encounter can appear under several acts on the Campaign page.
+    panel.querySelectorAll("[data-asset-status]").forEach((select) => {
+      if (select.dataset.assetStatus === asset.id) select.value = asset.status;
+    });
     if (!persistAssets()) window.alert("Couldn't save this status in the current browser.");
   });
 }
