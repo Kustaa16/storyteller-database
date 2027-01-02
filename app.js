@@ -1499,7 +1499,7 @@ function renderAssetCards(container, assets, emptyMessage, contextCampaignId = "
             && link.encounter.trim().toLowerCase() === asset.name.trim().toLowerCase())))
         : [];
       if (orderScope || actIndex !== null) linkedAssets = orderedAssets(linkedAssets, contextCampaignId, actIndex, asset.name);
-      return assetCard(asset, linkedAssets, orderScope ? { scope: orderScope, index, length: displayedAssets.length } : null, orderScope === "act-level");
+      return assetCard(asset, linkedAssets, orderScope ? { scope: orderScope, index, length: displayedAssets.length } : null, true);
     }).join("");
     bindAssetActions(container, orderScope ? { campaignId: contextCampaignId, actIndex: contextActIndex, assets: displayedAssets, scope: orderScope } : null);
   }
