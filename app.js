@@ -1163,7 +1163,6 @@ function statFieldsMarkup() {
   const lineInputs = statLineFields.map(([key, label, placeholder]) => `<label>${escapeHtml(label)}<input data-stat="${key}" maxlength="200" placeholder="${escapeHtml(placeholder)}"></label>`).join("");
   const abilityInputs = statAbilities.map((key) => `<label>${key.toUpperCase()}<input data-stat="${key}" type="number" min="1" max="30" step="1" inputmode="numeric"></label>`).join("");
   const blockInputs = statBlockFields.map(([key, label]) => `<label class="asset-field-wide">${label}<textarea data-stat="${key}" rows="3"></textarea></label>`).join("");
-  const backgroundInput = `<label class="asset-field-wide">Background<textarea data-stat="background" rows="4" placeholder="History, motivations, secrets, and roleplaying notes."></textarea></label>`;
   return `<fieldset class="asset-field-wide stat-fields" id="stat-fields" hidden disabled><legend>Stat block</legend>
     <div class="stat-generator">
       <label><span id="gen-level-label">Level (required)</span><input id="gen-level" inputmode="numeric" maxlength="4" placeholder="e.g. 5"></label>
@@ -1172,7 +1171,7 @@ function statFieldsMarkup() {
       <button type="button" id="gen-roll">🎲 Randomize</button>
     </div>
     <div class="stat-ability-fields">${abilityInputs}</div>
-    <div class="asset-fields">${lineInputs}${blockInputs}${backgroundInput}</div>
+    <div class="asset-fields">${lineInputs}${blockInputs}</div>
   </fieldset>`;
 }
 
@@ -2169,8 +2168,8 @@ function statCardMarkup(asset) {
     .map(([key, label]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(stats[key])}</dd></div>`).join("");
   const blocks = statBlockFields.filter(([key]) => stats[key])
     .map(([key, label]) => `<section><h4>${label}</h4><p>${text(stats[key])}</p></section>`).join("");
-  const background = stats.background
-    ? `<details class="stat-card-combat stat-card-background"><summary>Background</summary><p>${text(stats.background)}</p></details>`
+  const notes = asset.text
+    ? `<details class="stat-card-combat"><summary>Description / Notes</summary><p class="stat-card-notes">${text(asset.text)}</p></details>`
     : "";
   const combat = abilities || lines || blocks
     ? `<details class="stat-card-combat"><summary>Combat stats</summary>
@@ -2185,8 +2184,7 @@ function statCardMarkup(asset) {
     <div class="stat-card-body">
       <span class="asset-type">${escapeHtml(asset.type)}</span>
       <h3>${escapeHtml(asset.name)}</h3>
-      ${asset.text ? `<p class="stat-card-notes">${text(asset.text)}</p>` : ""}
-      ${background}
+      ${notes}
       ${combat}
     </div>`;
 }
