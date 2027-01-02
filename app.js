@@ -1457,7 +1457,7 @@ function assetCard(asset, linkedAssets = [], order = null, showMapViewer = false
       </details>`
     : "";
   return `<article class="asset-card" data-asset-card="${escapeHtml(asset.id)}">
-    <div class="asset-card-top"><span class="asset-type">${escapeHtml(asset.type)}</span>${showMapViewer && asset.type === "Map" ? `<button type="button" class="text-button" data-view-map="${escapeHtml(asset.id)}" aria-label="View ${escapeHtml(asset.name)} in Map Viewer">In Map Viewer</button>` : ""}<div class="asset-card-controls">${order ? orderButtons(asset, order.scope, order.index, order.length) : ""}${statusControl}<div class="asset-actions"><button type="button" data-edit-asset="${escapeHtml(asset.id)}">Edit</button><button type="button" data-delete-asset="${escapeHtml(asset.id)}">Delete</button></div></div></div>
+    <div class="asset-card-top"><span class="asset-type">${escapeHtml(asset.type)}</span>${showMapViewer && asset.type === "Map" ? `<button type="button" class="text-button" data-view-map="${escapeHtml(asset.id)}" aria-label="View ${escapeHtml(asset.name)} in Map Viewer">In Map Viewer</button>` : ""}<div class="asset-card-controls">${order ? orderButtons(asset, order.scope, order.index, order.length) : ""}${statusControl}<div class="asset-actions">${statBlockTypes.includes(asset.type) ? `<button type="button" data-view-card="${escapeHtml(asset.id)}" aria-label="View ${escapeHtml(asset.name)}">View ${escapeHtml(asset.type)}</button>` : ""}<button type="button" data-edit-asset="${escapeHtml(asset.id)}">Edit</button><button type="button" data-delete-asset="${escapeHtml(asset.id)}">Delete</button></div></div></div>
     <h3 tabindex="-1">${escapeHtml(asset.name)}</h3>
     <p class="asset-location">${escapeHtml(location)}</p>
     ${asset.text ? `<p class="asset-description">${escapeHtml(asset.text).replace(/\n/g, "<br>")}</p>` : ""}
@@ -2156,8 +2156,61 @@ function beginAssetEdit(id) {
   form.querySelector("#asset-name").focus();
 }
 
+function statCardMarkup(asset) {
+  const stats = asset.stats || {};
+  const imageUrl = safeHttpUrl(asset.imageUrl);
+  const text = (value) => escapeHtml(value).replace(/\n/g, "<br>");
+  const abilities = statAbilities.filter((key) => stats[key]).map((key) => {
+    const modifier = Math.floor((Number(stats[key]) - 10) / 2);
+    return `<div><dt>${key.toUpperCase()}</dt><dd><strong>${escapeHtml(String(stats[key]))}</strong> <span>(${modifier >= 0 ? "+" : ""}${modifier})</span></dd></div>`;
+  }).join("");
+  const lines = statLineFields.filter(([key]) => stats[key])
+    .map(([key, label]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(stats[key])}</dd></div>`).join("");
+  const blocks = statBlockFields.filter(([key]) => stats[key])
+    .map(([key, label]) => `<section><h4>${label}</h4><p>${text(stats[key])}</p></section>`).join("");
+  const combat = abilities || lines || blocks
+    ? `<details class="stat-card-combat"><summary>Combat stats</summary>
+        ${stats.kind ? `<p class="stat-card-kind">${escapeHtml(stats.kind)}</p>` : ""}
+        ${abilities ? `<dl class="stat-card-abilities">${abilities}</dl>` : ""}
+        ${lines ? `<dl class="stat-card-lines">${lines}</dl>` : ""}
+        ${blocks}
+      </details>`
+    : "";
+  return `<form method="dialog" class="stat-card-close"><button class="text-button" aria-label="Close">Close ✕</button></form>
+    ${imageUrl ? `<img class="stat-card-image" src="${escapeHtml(imageUrl)}" alt="${escapeHtml(asset.name)}">` : ""}
+    <div class="stat-card-body">
+      <span class="asset-type">${escapeHtml(asset.type)}</span>
+      <h3>${escapeHtml(asset.name)}</h3>
+      ${asset.text ? `<p class="stat-card-notes">${text(asset.text)}</p>` : ""}
+      ${combat}
+    </div>`;
+}
+
+function openStatCard(id, opener) {
+  const asset = assetRecords.find((record) => record.id === id);
+  if (!asset) {
+    setSyncStatus("Couldn't find that asset in the library. Reload and try again.", "error");
+    return;
+  }
+  document.querySelector("#stat-card-dialog")?.remove();
+  const dialog = document.createElement("dialog");
+  dialog.id = "stat-card-dialog";
+  dialog.className = "stat-card";
+  dialog.setAttribute("aria-label", asset.name);
+  dialog.innerHTML = statCardMarkup(asset);
+  dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
+  dialog.addEventListener("close", () => { dialog.remove(); opener?.focus(); });
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
 function bindAssetActions(container, orderContext = null) {
   container.addEventListener("click", (event) => {
+    const cardButton = event.target.closest("[data-view-card]");
+    if (cardButton) {
+      openStatCard(cardButton.dataset.viewCard, cardButton);
+      return;
+    }
     const mapButton = event.target.closest("[data-view-map]");
     if (mapButton) {
       selectedMapId = mapButton.dataset.viewMap;
