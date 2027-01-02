@@ -1164,14 +1164,268 @@ function statFieldsMarkup() {
   const abilityInputs = statAbilities.map((key) => `<label>${key.toUpperCase()}<input data-stat="${key}" type="number" min="1" max="30" step="1" inputmode="numeric"></label>`).join("");
   const blockInputs = statBlockFields.map(([key, label]) => `<label class="asset-field-wide">${label}<textarea data-stat="${key}" rows="3"></textarea></label>`).join("");
   return `<fieldset class="asset-field-wide stat-fields" id="stat-fields" hidden disabled><legend>Stat block</legend>
+    <div class="stat-generator">
+      <label><span id="gen-level-label">Level (required)</span><input id="gen-level" inputmode="numeric" maxlength="4" placeholder="e.g. 5"></label>
+      <label>Class<select id="gen-class"><option value="">Random</option>${Object.keys(generatorClasses).map((name) => `<option>${name}</option>`).join("")}</select></label>
+      <label><span id="gen-species-label">Species</span><select id="gen-species"><option value="">Random</option></select></label>
+      <button type="button" id="gen-roll">🎲 Randomize</button>
+    </div>
     <div class="stat-ability-fields">${abilityInputs}</div>
     <div class="asset-fields">${lineInputs}${blockInputs}</div>
   </fieldset>`;
 }
 
+const generatorSpecies = {
+  Aasimar: { size: "Medium", speed: 30, senses: "darkvision 60 ft.", lang: "Celestial", trait: "Celestial Resistance. Resistance to necrotic and radiant damage.\nHealing Hands. Once per long rest, heal a creature by touch for a number of d4s equal to proficiency bonus." },
+  Dragonborn: { size: "Medium", speed: 30, senses: "darkvision 60 ft.", lang: "Draconic", trait: "Breath Weapon. Exhale a 15-ft. cone; creatures make a Dex save (DC 8 + Con + proficiency) or take 1d10 damage of the ancestry's type.\nDamage Resistance. Resistance to the ancestry's damage type." },
+  Dwarf: { size: "Medium", speed: 30, senses: "darkvision 120 ft.", lang: "Dwarvish", trait: "Dwarven Resilience. Resistance to poison damage; advantage on saves against being poisoned.\nStonecunning. Tremorsense 60 ft. on stone as a Bonus Action (limited uses)." },
+  Elf: { size: "Medium", speed: 30, senses: "darkvision 60 ft.", lang: "Elvish", trait: "Fey Ancestry. Advantage on saves to avoid or end the charmed condition.\nTrance. Gains the benefits of a long rest in 4 hours." },
+  Gnome: { size: "Small", speed: 30, senses: "darkvision 60 ft.", lang: "Gnomish", trait: "Gnomish Cunning. Advantage on Intelligence, Wisdom, and Charisma saving throws." },
+  Goliath: { size: "Medium", speed: 35, senses: "", lang: "Giant", trait: "Powerful Build. Advantage on checks to end the grappled condition; counts as one size larger for carrying capacity.\nLarge Form. At 5th level, can become Large for 10 minutes." },
+  Halfling: { size: "Small", speed: 30, senses: "", lang: "Halfling", trait: "Brave. Advantage on saves against being frightened.\nLuck. Reroll a 1 on the d20 for an attack, check, or save.\nHalfling Nimbleness. Can move through the space of larger creatures." },
+  Human: { size: "Medium", speed: 30, senses: "", lang: "", trait: "Resourceful. Gains Heroic Inspiration after each long rest.\nSkillful. Proficiency in one extra skill." },
+  Orc: { size: "Medium", speed: 30, senses: "darkvision 120 ft.", lang: "Orc", trait: "Adrenaline Rush. Dash as a Bonus Action and gain temporary hit points equal to proficiency bonus.\nRelentless Endurance. Once per long rest, drop to 1 hit point instead of 0." },
+  Tiefling: { size: "Medium", speed: 30, senses: "darkvision 60 ft.", lang: "Infernal", trait: "Fiendish Legacy. Resistance to a damage type by legacy and a granted cantrip and spells.\nOtherworldly Presence. Knows the Thaumaturgy cantrip." }
+};
+const generatorClasses = {
+  Barbarian: { die: 12, order: ["str", "con", "dex", "wis", "cha", "int"], saves: ["str", "con"], skills: ["Athletics", "Intimidation", "Perception", "Survival", "Nature", "Animal Handling"], weapon: ["Greataxe", "slashing", "str"], martial: true },
+  Bard: { die: 8, order: ["cha", "dex", "con", "wis", "int", "str"], saves: ["dex", "cha"], skills: ["Performance", "Persuasion", "Deception", "Acrobatics", "Insight", "History"], weapon: ["Rapier", "piercing", "dex"], cast: "cha" },
+  Cleric: { die: 8, order: ["wis", "con", "str", "cha", "dex", "int"], saves: ["wis", "cha"], skills: ["Insight", "Medicine", "Religion", "Persuasion", "History"], weapon: ["Mace", "bludgeoning", "str"], cast: "wis" },
+  Druid: { die: 8, order: ["wis", "con", "dex", "int", "cha", "str"], saves: ["int", "wis"], skills: ["Nature", "Survival", "Perception", "Animal Handling", "Medicine"], weapon: ["Quarterstaff", "bludgeoning", "wis"], cast: "wis" },
+  Fighter: { die: 10, order: ["str", "con", "dex", "wis", "cha", "int"], saves: ["str", "con"], skills: ["Athletics", "Intimidation", "Perception", "Survival", "Acrobatics", "History"], weapon: ["Longsword", "slashing", "str"], martial: true },
+  Monk: { die: 8, order: ["dex", "wis", "con", "str", "int", "cha"], saves: ["str", "dex"], skills: ["Acrobatics", "Athletics", "Insight", "Stealth", "History", "Religion"], weapon: ["Unarmed Strike", "bludgeoning", "dex"], martial: true },
+  Paladin: { die: 10, order: ["str", "cha", "con", "wis", "dex", "int"], saves: ["wis", "cha"], skills: ["Athletics", "Insight", "Intimidation", "Persuasion", "Religion", "Medicine"], weapon: ["Longsword", "slashing", "str"], martial: true, cast: "cha", half: true },
+  Ranger: { die: 10, order: ["dex", "wis", "con", "str", "int", "cha"], saves: ["str", "dex"], skills: ["Stealth", "Survival", "Perception", "Nature", "Athletics", "Investigation"], weapon: ["Longbow", "piercing", "dex"], martial: true, cast: "wis", half: true },
+  Rogue: { die: 8, order: ["dex", "con", "int", "cha", "wis", "str"], saves: ["dex", "int"], skills: ["Stealth", "Sleight of Hand", "Acrobatics", "Deception", "Perception", "Investigation", "Persuasion"], weapon: ["Shortsword", "piercing", "dex"] },
+  Sorcerer: { die: 6, order: ["cha", "con", "dex", "wis", "int", "str"], saves: ["con", "cha"], skills: ["Arcana", "Persuasion", "Intimidation", "Deception", "Insight"], weapon: ["Dagger", "piercing", "dex"], cast: "cha" },
+  Warlock: { die: 8, order: ["cha", "con", "dex", "wis", "int", "str"], saves: ["wis", "cha"], skills: ["Arcana", "Deception", "Intimidation", "History", "Investigation", "Religion"], weapon: ["Quarterstaff", "bludgeoning", "cha"], cast: "cha" },
+  Wizard: { die: 6, order: ["int", "con", "dex", "wis", "cha", "str"], saves: ["int", "wis"], skills: ["Arcana", "History", "Investigation", "Insight", "Medicine", "Religion"], weapon: ["Dagger", "piercing", "dex"], cast: "int" }
+};
+const generatorSkillAbility = { Athletics: "str", Acrobatics: "dex", "Sleight of Hand": "dex", Stealth: "dex", Arcana: "int", History: "int", Investigation: "int", Nature: "int", Religion: "int", "Animal Handling": "wis", Insight: "wis", Medicine: "wis", Perception: "wis", Survival: "wis", Deception: "cha", Intimidation: "cha", Performance: "cha", Persuasion: "cha" };
+const generatorSpells = [
+  ["Cantrips", ["fire bolt", "guidance", "mage hand", "sacred flame", "vicious mockery", "eldritch blast", "shillelagh", "light"]],
+  ["1st level", ["cure wounds", "shield", "healing word", "magic missile", "bless", "thunderwave", "sleep", "hex"]],
+  ["2nd level", ["misty step", "hold person", "lesser restoration", "scorching ray", "invisibility"]],
+  ["3rd level", ["fireball", "counterspell", "revivify", "fly", "dispel magic"]],
+  ["4th level", ["banishment", "greater invisibility", "polymorph", "dimension door"]],
+  ["5th level", ["cone of cold", "raise dead", "wall of force", "greater restoration"]]
+];
+const generatorMonsterTypes = ["Aberration", "Beast", "Celestial", "Construct", "Dragon", "Elemental", "Fey", "Fiend", "Giant", "Monstrosity", "Ooze", "Plant", "Undead"];
+// [max HP, AC, attack bonus, damage per round, save DC] by CR, from the DMG monster benchmarks.
+const generatorCrBenchmarks = {
+  0: [6, 13, 3, 1, 13], "1/8": [35, 13, 3, 3, 13], "1/4": [49, 13, 3, 5, 13], "1/2": [70, 13, 3, 7, 13],
+  1: [85, 13, 3, 12, 13], 2: [100, 13, 3, 18, 13], 3: [115, 13, 4, 24, 13], 4: [130, 14, 5, 30, 14],
+  5: [145, 15, 6, 36, 15], 6: [160, 15, 6, 42, 15], 7: [175, 15, 6, 48, 15], 8: [190, 16, 7, 54, 16],
+  9: [205, 16, 7, 60, 16], 10: [220, 17, 7, 66, 16], 11: [235, 17, 8, 72, 17], 12: [250, 17, 8, 78, 17],
+  13: [265, 18, 8, 84, 18], 14: [280, 18, 8, 90, 18], 15: [295, 18, 8, 96, 18], 16: [310, 18, 9, 102, 18],
+  17: [325, 19, 10, 108, 19], 18: [340, 19, 10, 114, 19], 19: [355, 19, 10, 120, 19], 20: [400, 19, 10, 132, 19],
+  21: [445, 19, 11, 150, 20], 22: [490, 19, 11, 168, 20], 23: [535, 19, 11, 186, 20], 24: [580, 19, 12, 204, 21],
+  25: [625, 19, 12, 222, 21], 26: [670, 19, 12, 240, 21], 27: [715, 19, 13, 258, 22], 28: [760, 19, 13, 276, 22],
+  29: [805, 19, 13, 294, 22], 30: [850, 19, 14, 312, 23]
+};
+const generatorXp = { 0: 10, "1/8": 25, "1/4": 50, "1/2": 100, 1: 200, 2: 450, 3: 700, 4: 1100, 5: 1800, 6: 2300, 7: 2900, 8: 3900, 9: 5000, 10: 5900, 11: 7200, 12: 8400, 13: 10000, 14: 11500, 15: 13000, 16: 15000, 17: 18000, 18: 20000, 19: 22000, 20: 25000, 21: 33000, 22: 41000, 23: 50000, 24: 62000, 25: 75000, 26: 90000, 27: 105000, 28: 120000, 29: 135000, 30: 155000 };
+const generatorAlignments = ["lawful good", "neutral good", "chaotic good", "lawful neutral", "neutral", "chaotic neutral", "lawful evil", "neutral evil", "chaotic evil", "unaligned"];
+const generatorFirstNames = ["Arin", "Bryn", "Caldris", "Dara", "Eldon", "Fenna", "Garrick", "Hesper", "Isolde", "Jorun", "Kessa", "Lorcan", "Mira", "Nils", "Orla", "Perrin", "Quill", "Rhosyn", "Soren", "Thessaly", "Ulric", "Vesna", "Wren", "Yara"];
+const generatorLastNames = ["Ashdown", "Brightwater", "Coldharbor", "Dunmere", "Frostmantle", "Greyfell", "Holloway", "Ironbark", "Longstride", "Northcott", "Stormrider", "Thornwood", "Whitlock"];
+const generatorAdjectives = ["Ashen", "Feral", "Frostbound", "Gaunt", "Hollow", "Rimebacked", "Savage", "Shrouded", "Stormtouched", "Vile"];
+
+const pick = (list) => list[Math.floor(Math.random() * list.length)];
+const shuffled = (list) => list.map((value) => [Math.random(), value]).sort((a, b) => a[0] - b[0]).map(([, value]) => value);
+const signed = (value) => `${value >= 0 ? "+" : ""}${value}`;
+const abilityMod = (score) => Math.floor((score - 10) / 2);
+
+function parseGeneratorLevel(raw, isMonster) {
+  const text = String(raw).trim();
+  if (isMonster && /^(1\/8|1\/4|1\/2)$/.test(text)) return text;
+  const value = Number(text);
+  if (!text || !Number.isInteger(value)) return null;
+  return value >= (isMonster ? 0 : 1) && value <= (isMonster ? 30 : 20) ? value : null;
+}
+
+function crNumber(cr) {
+  return typeof cr === "string" ? Number(cr.split("/")[0]) / Number(cr.split("/")[1]) : cr;
+}
+
+function proficiencyBonus(level) {
+  return 2 + Math.floor((Math.max(level, 1) - 1) / 4);
+}
+
+function rollAbilities(order, extraPoints) {
+  const scores = {};
+  // Standard array with the lower slots lightly shuffled so siblings differ.
+  const array = [15, 14, 13, 12, 10, 8];
+  const tail = shuffled(order.slice(2));
+  [...order.slice(0, 2), ...tail].forEach((key, index) => { scores[key] = array[index]; });
+  for (let points = extraPoints, index = 0; points > 0; index += 1) {
+    const key = order[index % 2];
+    const gain = Math.min(points, 20 - scores[key]);
+    if (gain > 0) { scores[key] += gain; points -= gain; }
+    else if (index > 3) break;
+  }
+  return scores;
+}
+
+function diceExpression(total, sides, mod) {
+  const dice = Math.max(1, Math.round((total - mod) / ((sides + 1) / 2)));
+  return { dice, text: `${dice}d${sides}${mod ? ` ${mod > 0 ? "+" : "-"} ${Math.abs(mod)}` : ""}` };
+}
+
+function generateStatBlock({ level, isMonster, className, species }) {
+  const cls = generatorClasses[className] || generatorClasses[pick(Object.keys(generatorClasses))];
+  const chosenClass = Object.keys(generatorClasses).find((key) => generatorClasses[key] === cls);
+  const isCr = isMonster;
+  const cr = isCr ? level : null;
+  const numericLevel = isCr ? Math.max(Math.round(crNumber(cr)), 1) : level;
+  const prof = proficiencyBonus(isCr && crNumber(cr) < 1 ? 1 : numericLevel);
+  const bench = isCr ? generatorCrBenchmarks[cr] : null;
+  const asiPoints = isCr ? Math.min(Math.floor(numericLevel / 3) * 2 + (numericLevel >= 5 ? 2 : 0), 20)
+    : [4, 8, 12, 16, 19].filter((at) => numericLevel >= at).length * 2;
+  const scores = rollAbilities(cls.order, asiPoints);
+  const primary = cls.weapon[2];
+  if (isCr) {
+    // Tune the chosen attack stat so the attack bonus matches the CR benchmark.
+    scores[primary] = Math.min(30, Math.max(scores[primary], 10 + 2 * Math.max(bench[2] - prof, 0)));
+    if (numericLevel >= 5) scores[primary] = Math.max(scores[primary], 10 + 2 * (bench[2] - prof));
+  }
+  const mod = (key) => abilityMod(scores[key]);
+
+  let speciesInfo; let kindText; let size; let traitsText = "";
+  const speciesName = isCr ? "" : (generatorSpecies[species] ? species : pick(Object.keys(generatorSpecies)));
+  const monsterType = isCr ? (generatorMonsterTypes.includes(species) ? species : pick(generatorMonsterTypes)) : "";
+  if (isCr) {
+    const n = crNumber(cr);
+    size = n < 1 ? pick(["Tiny", "Small", "Medium"]) : n < 5 ? pick(["Small", "Medium", "Large"]) : n < 13 ? pick(["Medium", "Large", "Huge"]) : pick(["Huge", "Gargantuan"]);
+    speciesInfo = { speed: 30, senses: n >= 1 ? "darkvision 60 ft." : "", lang: "" };
+    kindText = `${size} ${monsterType}, ${pick(generatorAlignments)}`;
+  } else {
+    speciesInfo = generatorSpecies[speciesName];
+    size = speciesInfo.size;
+    kindText = `${size} Humanoid (${speciesName}), ${pick(generatorAlignments.filter((a) => a !== "unaligned"))}`;
+    traitsText = speciesInfo.trait;
+  }
+
+  const unarmored = { Barbarian: 10 + mod("dex") + mod("con"), Monk: 10 + mod("dex") + mod("wis") };
+  const npcAcByClass = {
+    Fighter: 16 + (numericLevel >= 3 ? 2 : 0), Paladin: 16 + 2, Cleric: 14 + Math.min(mod("dex"), 2) + 2,
+    Druid: 12 + Math.min(mod("dex"), 2) + 2, Ranger: 13 + Math.min(mod("dex"), 2), Rogue: 12 + mod("dex"),
+    Bard: 11 + mod("dex"), Warlock: 11 + mod("dex"), Sorcerer: 10 + mod("dex"), Wizard: 10 + mod("dex")
+  };
+  const ac = isCr ? bench[1] : (unarmored[chosenClass] ?? npcAcByClass[chosenClass]);
+  const armorNote = isCr ? "natural armor" : (chosenClass in unarmored ? "unarmored defense" : "armor");
+
+  let hp; let hpText;
+  if (isCr) {
+    const target = Math.max(1, Math.round(bench[0] * (0.85 + Math.random() * 0.15)));
+    const sides = { Tiny: 4, Small: 6, Medium: 8, Large: 10, Huge: 12, Gargantuan: 20 }[size];
+    const perDie = (sides + 1) / 2 + mod("con");
+    const dice = Math.max(1, Math.round(target / Math.max(perDie, 1)));
+    hp = Math.floor(dice * (sides + 1) / 2 + dice * mod("con"));
+    hpText = `${hp} (${dice}d${sides}${mod("con") ? ` ${mod("con") > 0 ? "+" : "-"} ${Math.abs(mod("con") * dice)}` : ""})`;
+  } else {
+    const avg = cls.die / 2 + 1;
+    hp = Math.max(1, cls.die + mod("con") + (numericLevel - 1) * (Math.floor(avg) + mod("con")));
+    const conTotal = mod("con") * numericLevel;
+    hpText = `${hp} (${numericLevel}d${cls.die}${conTotal ? ` ${conTotal > 0 ? "+" : "-"} ${Math.abs(conTotal)}` : ""})`;
+    hp = Math.floor(hp);
+  }
+
+  const saves = cls.saves.map((key) => `${key.toUpperCase().slice(0, 1)}${key.slice(1)} ${signed(mod(key) + prof)}`);
+  const skillCount = isCr ? Math.min(1 + Math.floor(numericLevel / 6), 3) : Math.min(2 + Math.floor(numericLevel / 5), 5);
+  const skillNames = shuffled(cls.skills).slice(0, skillCount);
+  const skills = skillNames.map((name) => `${name} ${signed(mod(generatorSkillAbility[name]) + prof)}`);
+  const perception = 10 + mod("wis") + (skillNames.includes("Perception") ? prof : 0);
+  const senses = [speciesInfo.senses, `passive Perception ${perception}`].filter(Boolean).join(", ");
+  const languages = isCr ? (monsterType === "Beast" || monsterType === "Plant" || monsterType === "Ooze" ? "—" : `Common${Math.random() < 0.5 ? ", " + pick(["Draconic", "Giant", "Infernal", "Sylvan", "Undercommon"]) : ""}`)
+    : ["Common", speciesInfo.lang, pick(["Elvish", "Dwarvish", "Halfling", "Gnomish", "Orc", "Thieves' Cant", "Draconic", "Sylvan"])].filter(Boolean)
+      .filter((lang, index, all) => all.indexOf(lang) === index).join(", ");
+
+  const attackMod = mod(primary);
+  const toHit = isCr ? bench[2] : attackMod + prof;
+  const attacks = isCr ? (numericLevel >= 5 ? 2 : 1) : (cls.martial && numericLevel >= 5 ? (numericLevel >= 11 ? (numericLevel >= 20 ? 4 : 3) : 2) : 1);
+  const perHit = isCr ? Math.max(1, Math.round(bench[3] / attacks)) : null;
+  const sides = isCr ? 8 : ({ Barbarian: 12, Fighter: 8, Paladin: 8, Monk: Math.min(4 + 2 * Math.floor((numericLevel + 1) / 6), 12), Ranger: 8, Rogue: 6, Bard: 8, Cleric: 6, Druid: 8, Sorcerer: 4, Warlock: 6, Wizard: 4 }[chosenClass]);
+  const damage = isCr ? diceExpression(perHit, 8, attackMod) : { dice: 1, text: `1d${sides}${attackMod ? ` ${attackMod > 0 ? "+" : "-"} ${Math.abs(attackMod)}` : ""}` };
+  const avgDamage = Math.max(1, Math.floor(damage.dice * (isCr ? 4.5 : (sides + 1) / 2) + attackMod));
+  const reach = chosenClass === "Ranger" ? "range 150/600 ft" : "reach 5 ft";
+  const weaponName = isCr ? pick(["Claw", "Bite", "Slam", "Strike", "Rend"]) : cls.weapon[0];
+  const damageType = isCr ? pick(["slashing", "piercing", "bludgeoning"]) : cls.weapon[1];
+  const actionLines = [];
+  if (attacks > 1) actionLines.push(`Multiattack. The creature makes ${attacks} ${weaponName} attacks.`);
+  actionLines.push(`${weaponName}. Attack Roll: ${signed(toHit)}, ${reach}. Hit: ${avgDamage} (${damage.text}) ${damageType} damage.`);
+  if (chosenClass === "Rogue" && !isCr) {
+    const sneak = Math.ceil(numericLevel / 2);
+    actionLines.push(`Sneak Attack (1/turn). Deals an extra ${Math.floor(sneak * 3.5)} (${sneak}d6) damage when it hits with advantage or an ally is within 5 ft. of the target.`);
+  }
+  if (isCr && numericLevel >= 3) {
+    const dcDice = Math.max(2, Math.round(bench[3] / 2 / 3.5));
+    const element = pick(["fire", "cold", "lightning", "poison", "necrotic"]);
+    actionLines.push(`${pick(["Breath", "Blast", "Pulse"])} (Recharge 5–6). Dex Save: DC ${bench[4]}, each creature in a 15-ft. cone. Failure: ${Math.floor(dcDice * 3.5)} (${dcDice}d6) ${element} damage. Success: half damage.`);
+  }
+
+  const traitLines = traitsText ? [traitsText] : [];
+  if (cls.cast && !isCr) {
+    const castMod = mod(cls.cast);
+    const dc = 8 + prof + castMod;
+    const tiers = cls.half ? Math.ceil(numericLevel / 2) : numericLevel;
+    const maxTier = Math.min(5, Math.ceil(tiers / 2));
+    const spellLines = generatorSpells.slice(0, (cls.half ? Math.min(maxTier, 4) : maxTier) + 1)
+      .filter(([label]) => !(cls.half && label === "Cantrips"))
+      .map(([label, list]) => `${label}: ${shuffled(list).slice(0, label === "Cantrips" ? 2 : 2).join(", ")}`);
+    if (spellLines.length) traitLines.push(`Spellcasting. Uses ${cls.cast.toUpperCase()} (spell save DC ${dc}, ${signed(castMod + prof)} to hit with spell attacks). ${spellLines.join("; ")}.`);
+  }
+  if (!isCr && chosenClass === "Barbarian") traitLines.push(`Rage. Bonus Action; advantage on Strength checks and saves, +${numericLevel >= 16 ? 4 : numericLevel >= 9 ? 3 : 2} to Strength-based damage, resistance to bludgeoning, piercing, and slashing damage.`);
+  if (!isCr && chosenClass === "Monk") traitLines.push("Martial Arts. Bonus Action unarmed strike after the Attack action.");
+  if (!isCr && chosenClass === "Fighter") traitLines.push("Second Wind. Bonus Action to regain 1d10 + level hit points (limited uses).");
+  if (isCr) traitLines.push(pick(["Keen Senses. Advantage on Wisdom (Perception) checks.", "Pack Tactics. Advantage on attacks if an ally is within 5 ft. of the target.", "Magic Resistance. Advantage on saves against spells and magical effects.", "Siege Monster. Double damage to objects and structures."]));
+
+  const challenge = isCr ? `${cr} (${generatorXp[cr].toLocaleString("en-US")} XP)` : "";
+  const reactions = !isCr && (cls.martial || chosenClass === "Rogue" || chosenClass === "Wizard")
+    ? { Rogue: "Uncanny Dodge. Halves the damage from one attack the creature can see.", Wizard: "Shield (spell). +5 AC until the start of its next turn when hit.", Monk: "Deflect Attack. Reduce damage from a weapon attack.", Fighter: "Parry. Add a bonus to AC against one melee attack (no reaction economy beyond one per round).", Barbarian: "Danger Sense. Advantage on Dexterity saves against effects it can see.", Paladin: "Divine Smite. Spend a spell slot to add radiant damage on a hit.", Ranger: "Hunter's Mark. Focus on a single target for bonus damage." }[chosenClass] || ""
+    : "";
+
+  const name = `${isCr ? pick(generatorAdjectives) + " " + monsterType : pick(generatorFirstNames) + " " + pick(generatorLastNames)}`;
+  const description = isCr ? `${monsterType} of Challenge ${cr}.` : `Level ${numericLevel} ${speciesName} ${chosenClass}.`;
+
+  return {
+    name, description,
+    stats: {
+      kind: kindText, ac: `${ac} (${armorNote})`, hp: hpText, speed: `${speciesInfo.speed} ft.`, cr: challenge || `Level ${numericLevel} (proficiency ${signed(prof)})`,
+      saves: saves.join(", "), skills: skills.join(", "), senses, languages,
+      ...Object.fromEntries(statAbilities.map((key) => [key, String(scores[key])])),
+      traits: traitLines.join("\n"), actions: actionLines.join("\n"), reactions
+    }
+  };
+}
+
+function runStatGenerator(form) {
+  const message = form.querySelector("#asset-form-message");
+  const isMonster = form.querySelector("#asset-type").value === "Monster";
+  const level = parseGeneratorLevel(form.querySelector("#gen-level").value, isMonster);
+  if (level === null) {
+    message.textContent = isMonster ? "Enter a challenge rating from 0 to 30 (or 1/8, 1/4, 1/2) to randomize." : "Enter a level from 1 to 20 to randomize.";
+    form.querySelector("#gen-level").focus();
+    return;
+  }
+  const result = generateStatBlock({ level, isMonster, className: form.querySelector("#gen-class").value, species: form.querySelector("#gen-species").value });
+  const nameInput = form.querySelector("#asset-name");
+  const textInput = form.querySelector("#asset-text");
+  if (!nameInput.value.trim()) nameInput.value = result.name;
+  if (!textInput.value.trim()) textInput.value = result.description;
+  for (const input of form.querySelectorAll("[data-stat]")) input.value = result.stats[input.dataset.stat] || "";
+  message.textContent = "Randomized stat block. Edit any field, then save.";
+}
+
+function syncGeneratorLabels(form) {
+  const isMonster = form.querySelector("#asset-type").value === "Monster";
+  form.querySelector("#gen-level-label").textContent = isMonster ? "CR (required)" : "Level (required)";
+  form.querySelector("#gen-species-label").textContent = isMonster ? "Creature type" : "Species";
+  form.querySelector("#gen-species").innerHTML = `<option value="">Random</option>${(isMonster ? generatorMonsterTypes : Object.keys(generatorSpecies)).map((name) => `<option>${name}</option>`).join("")}`;
+}
+
 function syncStatFields(form) {
   const fields = form.querySelector("#stat-fields");
   fields.hidden = fields.disabled = !statBlockTypes.includes(form.querySelector("#asset-type").value);
+  if (!fields.hidden) syncGeneratorLabels(form);
 }
 
 function assetCard(asset, linkedAssets = [], order = null, showMapViewer = false) {
@@ -1846,6 +2100,10 @@ function drawAssetLibrary() {
   });
 
   form.querySelector("#asset-type").addEventListener("change", () => syncStatFields(form));
+  form.querySelector("#gen-roll").addEventListener("click", () => runStatGenerator(form));
+  form.querySelector("#gen-level").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") { event.preventDefault(); runStatGenerator(form); }
+  });
   cancelEdit.addEventListener("click", () => resetAssetForm("Edit cancelled."));
   for (const filter of [typeFilter, campaignFilter, groupFilter, actFilter, encounterFilter]) filter.addEventListener("change", renderAssetList);
   search.addEventListener("input", renderAssetList);
